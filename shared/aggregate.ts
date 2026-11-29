@@ -1,4 +1,4 @@
-import { harnessOf, providerSemantics, tokenScope } from "./semantics.ts";
+import { harnessOf, lateTurnUsage, providerSemantics, tokenScope } from "./semantics.ts";
 import type { TurnRecord } from "./ledger.ts";
 
 /** Reducer input. Paseo 0.8 exposes these fields except cacheWriteInputTokens. */
@@ -79,7 +79,11 @@ export type FinalizeInput = {
 /** Finalize only according to verified harness semantics; preserve raw facts. */
 export function finalizeTurn(args: FinalizeInput): TurnRecord {
   const observations = [...args.observations];
-  const final = tokenObservation(args.finalUsage);
+  const terminal = tokenObservation(args.finalUsage);
+  // A late-usage harness publishes one usage per prompt response, after the turn's last
+  // call. A single new snapshot is that response; more than one is not a verified total.
+  const snapshotFinal = !terminal && lateTurnUsage(args.provider) && observations.length === 1;
+  const final = terminal ?? (snapshotFinal ? observations[0] : null);
   const semantics = providerSemantics(args.provider);
   if (semantics.tokens === "request" && final) {
     const index = observations.findLastIndex((observation) => sameTokens(observation, final));
@@ -102,7 +106,7 @@ export function finalizeTurn(args: FinalizeInput): TurnRecord {
     quality = "partial";
   } else if (final) {
     tokens = final;
-    source = "turn_usage";
+    source = snapshotFinal ? "turn_snapshot" : "turn_usage";
     quality = semantics.tokens === "turn" ? "exact" : "partial";
   } else if (observations.length > 0) {
     tokens = observations.at(-1)!;
@@ -151,7 +155,8 @@ export function finalizeTurn(args: FinalizeInput): TurnRecord {
     costScope: semantics.cost,
     ...(semantics.tokens === "request" ? { requests: observations.map(({ cost, ...tokens }) => tokens) } : {}),
     // For session/unknown scope, snapshots may not correspond 1:1 with model calls.
-    modelCalls: scope === 'turn' ? observations.length : null,
+    // One ACP prompt response sums all of the prompt's model calls.
+    modelCalls: scope === 'turn' && !lateTurnUsage(args.provider) ? observations.length : null,
     quality,
     source,
   };

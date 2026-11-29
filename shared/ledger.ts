@@ -48,7 +48,7 @@ export const TurnRecordSchema = z.object({
    */
   modelCalls: z.number().nullable(),
   quality: z.enum(["exact", "partial", "unavailable"]),
-  /** How the token totals were derived: turn_usage | summed_observations | last_observation | none */
+  /** How the token totals were derived: turn_usage | turn_snapshot | summed_observations | last_observation | none */
   source: z.string(),
 });
 export type TurnRecord = z.infer<typeof TurnRecordSchema>;

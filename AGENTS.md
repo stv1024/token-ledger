@@ -44,6 +44,8 @@ paseo agent archive <id>                                  # 测完归档，别�
 - **自定义 provider 按 `extends` 认 harness**（v0.8.1）：`server/providers.ts` 用 `paseo.config.get()`（0.11.0 起有）读 `providers[name].extends`，30 秒节流，失败保留按名识别；`harnessOf()` 沿链解析。新记录存 `harness`，旧记录不回填，以后配置变化不改写已有记录的解读。语义用 harness，价格匹配（`providers` 作用域）仍用真实 provider 名。
 - **`customPricesOverride` 只让 `pricing.json` 价格替换报告费用**：OpenRouter/内置价格永不替换，因为它们缺 cache write，报告的 Claude 费用包含它。报告值始终留在磁盘。
 - **turnId 不是全局唯一的**（2026-09-07 从 ledger.jsonl 实测）：Paseo 的 turnId 形如 `foreground-turn-N`，agent/daemon 会话重启后从 1 重新计数。任何以 `agentId:turnId` 当唯一键的地方都会跨会话冲突——曾导致面板 React key 重复、渲染出幽灵重复行。现在记录 id 拼入 `endedAt`（aggregate.ts），面板行 key 用 `seq`（兼容旧格式的历史记录）。新代码需要唯一键时同样别只用 turnId。
+- **usage 跟随快照点名的 turn**（issue #17，0.18.1 源码验证）：wire 层没有 `usage_updated`，插件拿不到 usage 自带的 turnId，只能用快照的 `activeTurn`。快照点名的不是 open turn 时，usage 绝不记入 open turn，但每个快照都要更新 `lastObservation` 基线，否则后续快照重复同一 usage 会被当成 open turn 的新 usage（曾把被取消轮次的用量记到下一轮）。
+- **ACP 迟到 usage**（`lateTurnUsage`，目前只有内置 `antigravity`）：Paseo 的 ACP 连接在 prompt 应答时才发 `session.usage`（取消的 prompt 也发），turn 结束事件不带 usage；轮中 `usage_update` 只带上一个应答的旧 token，却点名当前 turn。所以没有 usage 就结束的轮次移到 `state.draining` 等待（下一轮照常 open），先到的新 usage 归它，最多等 5 s（`LATE_USAGE_MS`）。迟到 usage 若在 drain 窗口内而下一轮已在 2 s 内跑完，可能归错，概率低，已接受。`settleDraining` 关闭的记录放在 `takeSettled(state)`，tracker 每次状态转换后都要取走（`settle()`），不进 journal。
 - **终止事件后快照可能回放 activeTurn**（同日实测，曾造成 3ms 内同一 turn 落库两条）：turn_completed 之后紧跟的 agent_update 快照仍带着刚结束的 turn，noteUsage 若据此重开 open turn，下个终止事件就会重复落库。tracker 用 `lastClosedTurnId` 挡掉（新轮保留旧 ID 以屏蔽迟到事件；provider session 确认改变时重置）。改 turn 生命周期逻辑时注意 timeline 事件流和快照流是两条异步通道，顺序无保证。
 
 ## Paseo 0.8 适配注意事项

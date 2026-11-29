@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.10.0 (2026-11-30) — late usage follows its turn, Antigravity support
+
+Requires Paseo **0.15.0 or newer**, as in v0.9.0; compiled and loaded on 0.18.1. No ledger format changes. Existing records keep the scope stored with them. See the [release notes](docs/releases/v0.10.0.md).
+
+- Fix usage of a canceled turn that went to the next turn (#17; thanks to @davisjiahao). Paseo gives no turn ID with a usage update; the plugin sees only the `activeTurn` of each agent snapshot. When a lifecycle hook had already opened the next turn, a snapshot that still named the canceled turn was ignored and did not become the replay baseline. A later snapshot that repeated it was then counted as new usage of the next turn. Now every snapshot becomes the baseline, and usage never goes to an open turn that the snapshot does not name. This applies to every provider.
+- Support the built-in `antigravity` provider (Paseo's ACP connection) as per-turn usage. Its input does not include cache reads; it reports no cache writes and no cost. Before, its turns were `unknown snapshot` and were excluded from totals. Custom providers that declare `extends: "antigravity"` follow it.
+- On ACP, the turn outcome has no usage. The usage of each prompt arrives later on the agent snapshot, also for a canceled prompt, and often after the next turn started. A turn that ends without usage now waits up to 5 s for it, also when the next turn is already open. Snapshots that repeat the previous prompt's usage during the next turn do not count for that turn.
+- Price bare model IDs from `antigravity`, such as `gemini-4-hydrogen`, with the OpenRouter price of `google/<model>` when no exact ID matches. Prices in `pricing.json` still come first. Other providers get no namespace fallback.
+
 ## v0.9.0 (2026-11-18) — Paseo 0.15 minimum, off deprecated plugin APIs
 
 Requires Paseo **0.15.0 or newer**; verified on 0.16.1. No ledger changes. Paseo 0.11–0.14 users should stay on v0.8.5. See the [release notes](docs/releases/v0.9.0.md).

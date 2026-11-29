@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { CostSource, TurnRecord, TurnRow } from "../shared/ledger.ts";
 import { canonicalModel, costBreakdownWithPricing, knownCost, modelPricing, partialCost, type CostBreakdown, type ModelPricing } from "../shared/pricing.ts";
-import { freshInput, minPromptTokens, promptTokens, providerBasesRevision, tokenScope, usageSemantics } from "../shared/semantics.ts";
+import { freshInput, minPromptTokens, modelNamespace, promptTokens, providerBasesRevision, tokenScope, usageSemantics } from "../shared/semantics.ts";
 import { getPreferences, preferencesRevision } from './preferences.ts';
 
 type PriceTier = ModelPricing & { upToInputTokens?: number };
@@ -149,11 +149,16 @@ export async function ensurePricing(): Promise<void> {
   refreshPrices();
 }
 
-function lookupOpenRouter(model: string): ModelPricing | null {
-  const canonical = canonicalModel(model);
-  const matches = openRouterPrices.filter((price) => canonicalModel(price.id) === canonical);
-  if (matches.length !== 1) return null;
-  const price = matches[0];
+function lookupOpenRouter(provider: string | null, model: string): ModelPricing | null {
+  const find = (id: string) => {
+    const canonical = canonicalModel(id);
+    const matches = openRouterPrices.filter((price) => canonicalModel(price.id) === canonical);
+    return matches.length === 1 ? matches[0] : null;
+  };
+  // A harness that reports bare model IDs gets its vendor namespace, and only after an exact miss.
+  const namespace = model.includes('/') ? null : modelNamespace(provider);
+  const price = find(model) ?? (namespace ? find(`${namespace}/${model}`) : null);
+  if (!price) return null;
   return { input: price.prompt, cacheRead: price.cacheRead, cacheWrite: price.cacheWrite, output: price.completion };
 }
 
@@ -206,7 +211,7 @@ function findPricing(provider: string | null, model: string): PriceMatch {
     (!entry.providers?.length || entry.providers.some((scope) => formerScope.includes(scope.toLowerCase())))
     && [entry.model, ...(entry.aliases ?? [])].some((id) => legacyPriceKey(id) === legacyKey));
   if (legacyMatch) return { warning: `Review custom pricing for ${model}: add its full ID to model/aliases and check providers in pricing.json. The old name/provider folding is unsafe; reference-price fallback is blocked.` };
-  const openrouter = getPreferences().openRouterPricing ? lookupOpenRouter(model) : null;
+  const openrouter = getPreferences().openRouterPricing ? lookupOpenRouter(provider, model) : null;
   if (openrouter) return { pricing: openrouter, source: "openrouter" };
   const builtin = getPreferences().builtinPricing ? modelPricing(model) : null;
   return builtin ? { pricing: builtin, source: "builtin" } : null;

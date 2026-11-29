@@ -55,6 +55,7 @@ exclude beta builds.
 | 0.16.1 | Installed desktop/daemon, published SDK, typecheck against the 0.11.1 pin, 0.12.0, 0.14.0, and 0.16.1, 84 tests against the 0.11.1 pin and 0.16.1, plugin reload on the installed daemon, and old/new read-model and journal comparison on a copy of real data on 2026-11-18 | Supported by v0.8.4, which also fixes the client agent type for the 0.16 SDK |
 | 0.15.0 | Published SDK, typecheck and 92 tests on 2026-11-18 | Minimum for v0.9.0; no installed host tested |
 | 0.16.1 | `addHook` migration: typecheck and 92 tests against the 0.15.0 pin and 0.16.1, dependency-free compile probe on the installed daemon, real Claude (new and resumed agent) and Codex turns with all three hooks firing on 2026-11-18 | Supported by v0.9.0 |
+| 0.18.1 | Late-usage attribution and `antigravity` support (#17): typecheck and 103 tests in CI against the 0.15.0 pin, 0.16.1, and latest, dependency-free compile probe on the installed daemon, ACP usage path read from the daemon and plugin SDK source on 2026-11-30; no real `antigravity` turn | Loads with v0.10.0 |
 
 The 0.11.1 investigation found:
 

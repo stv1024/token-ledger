@@ -67,7 +67,7 @@ Or paste either source into **Settings → Plugins → Plugin source**.
 To install a tagged release from GitHub instead:
 
 ```bash
-paseo plugin add github:stv1024/token-ledger --ref v0.9.0
+paseo plugin add github:stv1024/token-ledger --ref v0.10.0
 ```
 
 Since Paseo 0.11, a bare `owner/name` source means the official plugin registry, which rejects `--ref`. Keep the `github:` prefix for Git installs. On Paseo 0.11–0.14, use `paseo plugin add github:stv1024/token-ledger --ref v0.8.5`. On Paseo 0.9.1–0.10.x, use `paseo plugin add stv1024/token-ledger --ref v0.6.3`.
@@ -109,6 +109,7 @@ A "turn" is one user message through to `turn_completed`, `turn_failed`, or `tur
 | --- | --- | --- |
 | Whole-turn terminal aggregate (Claude) | reported counts | turn; coverage can still be incomplete |
 | Per-request observations (Codex) | observed requests summed | turn; approximate without stable request IDs |
+| Per-prompt response usage on the agent snapshot (Antigravity / ACP) | the usage published for the turn | turn; a turn that drains more than one value is approximate |
 | Current-session/branch aggregate (OMP) | latest reported snapshot | session; excluded from per-turn totals and prices |
 | Unverified harness | latest reported snapshot | unknown; excluded from per-turn totals and prices |
 | Nothing reported | unknown, not zero | unavailable |
@@ -182,7 +183,8 @@ Built-in Claude rates were checked against [Anthropic's pricing table](https://p
 | Claude / claude-* variants | per-turn terminal aggregate; missing categories stay incomplete | runtime-reported when attributable; reference fallback |
 | Codex / codex-* variants | summed request observations (`partial`) | partial reference estimate with known prices |
 | OMP / omp-* variants | latest session/branch snapshot, excluded from turn totals | raw session cost displayed separately; no guessed turn cost |
-| Other providers (OpenCode, Pi, ACP harnesses) | latest unknown-scope snapshot; no guessed aggregation | raw cost retained separately; no turn estimate |
+| Antigravity / antigravity-* variants | per-turn usage from the prompt response; no cache writes | reference estimate; bare Gemini IDs use the `google/` OpenRouter price |
+| Other providers (OpenCode, Pi, other ACP harnesses) | latest unknown-scope snapshot; no guessed aggregation | raw cost retained separately; no turn estimate |
 
 ## Development
 

@@ -1,23 +1,30 @@
 ﻿import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { PaseoAgentTimelineEvent } from "./paseo-types.ts";
-import { finalizeTurn, mergeObservation, sameTokens, tokenObservation, type UsageLike } from "../shared/aggregate.ts";
+import { finalizeTurn, mergeObservation, sameTokens, tokenObservation, type Observation, type UsageLike } from "../shared/aggregate.ts";
 import type { TurnRecord } from "../shared/ledger.ts";
-import { tokenScope } from '../shared/semantics.ts';
+import { lateTurnUsage, tokenScope } from '../shared/semantics.ts';
 
 const nullableCount = z.number().finite().nonnegative().nullable();
 const observationSchema = z.object({ input: nullableCount, cached: nullableCount, cacheWrite: nullableCount.optional(), output: nullableCount, cost: nullableCount });
 const contextSchema = z.object({ contextWindowUsedTokens: z.number().optional(), contextWindowMaxTokens: z.number().optional() });
+const openSchema = z.object({ key: z.string(), turnId: z.string().nullable(), startedAt: z.string(),
+  usageGap: z.boolean().optional(),
+  /** Known outcome whose settlement waits for usage that drains after the terminal event. */
+  ending: z.object({ status: z.enum(['completed', 'failed', 'canceled', 'unknown']), endedAt: z.string(),
+    from: z.enum(['stream', 'hook']) }).optional(),
+  provider: z.string().nullable(), model: z.string().nullable(), sessionId: z.string().nullable(),
+  observations: z.array(observationSchema), lastUsage: contextSchema.nullable(),
+});
+type OpenTurn = z.infer<typeof openSchema>;
 export const AgentStateSchema = z.object({
   provider: z.string().nullable(), model: z.string().nullable(), sessionId: z.string().nullable(),
-  open: z.object({ key: z.string(), turnId: z.string().nullable(), startedAt: z.string(),
-    usageGap: z.boolean().optional(),
-    /** Known outcome whose settlement waits for usage that drains after the terminal event. */
-    ending: z.object({ status: z.enum(['completed', 'failed', 'canceled', 'unknown']), endedAt: z.string(),
-      from: z.enum(['stream', 'hook']) }).optional(),
-    provider: z.string().nullable(), model: z.string().nullable(), sessionId: z.string().nullable(),
-    observations: z.array(observationSchema), lastUsage: contextSchema.nullable(),
-  }).nullable(),
+  open: openSchema.nullable(),
+  /**
+   * An ended turn of a late-usage harness that still waits for its usage while a
+   * newer turn is open. Its usage arrives on snapshots that name the newer turn.
+   */
+  draining: openSchema.nullable().optional(),
   prevSessionCostUsd: nullableCount, lastObservation: observationSchema.nullable(),
   costBaselineUncertain: z.boolean().optional(),
   lastObservedAt: z.string().nullable().optional(),
@@ -36,6 +43,40 @@ export function createState(previous: TurnRecord | null = null): AgentState {
   return { provider: previous?.provider ?? null, model: previous?.model ?? null, sessionId: previous?.sessionId ?? null,
     open: null, prevSessionCostUsd: previous?.sessionCostUsd ?? null, lastObservation: null, lastCtx: null,
     lastClosedTurnId: previous?.turnId ?? null, lastClosedAt: previous?.endedAt ?? null };
+}
+// Records settled as a side effect of another transition. The tracker takes
+// them after every call; they are never journaled.
+const settled = new WeakMap<AgentState, TurnRecord[]>();
+/** Returns and clears the records that drained turns settled since the last call. */
+export function takeSettled(state: AgentState): TurnRecord[] {
+  const records = settled.get(state) ?? [];
+  settled.delete(state);
+  return records;
+}
+const late = (state: AgentState, turn: OpenTurn | null | undefined = state.open) => lateTurnUsage(turn?.provider ?? state.provider);
+/** Settles the draining turn with the usage that arrived for it, if any. */
+export function settleDraining(agentId: string, state: AgentState, observation: Observation | null = null, at = new Date().toISOString()): void {
+  const draining = state.draining;
+  if (!draining) return;
+  state.draining = null;
+  if (observation) draining.observations.push(observation);
+  const open = state.open;
+  const gapPending = state.usageGapPending;
+  state.open = draining;
+  const record = closeTurn(agentId, state, draining.ending?.status ?? 'unknown', null, draining.ending?.endedAt ?? at);
+  // The newer turn stays open; lastClosedTurnId now blocks replays of the drained one.
+  state.open = open;
+  state.usageGapPending = gapPending;
+  if (record) settled.set(state, [...(settled.get(state) ?? []), record]);
+}
+/** Ends the open turn but keeps it waiting for its usage while the next turn opens. */
+function drainOpenTurn(agentId: string, state: AgentState, at: string): void {
+  const open = state.open;
+  if (!open) return;
+  settleDraining(agentId, state, null, at);
+  open.ending ??= { status: open.usageGap ? 'unknown' : 'canceled', endedAt: at, from: 'hook' };
+  state.draining = open;
+  state.open = null;
 }
 function openTurn(state: AgentState, turnId: string | null, startedAt: string) {
   state.open = { key: randomUUID(), turnId, startedAt, provider: state.provider, model: state.model,
@@ -77,6 +118,7 @@ function sessionChanged(agentId: string, state: AgentState, sessionId: string | 
   if (!sessionId || sessionId === state.sessionId) return null;
   let interrupted: TurnRecord | null = null;
   if (state.sessionId !== null) {
+    settleDraining(agentId, state);
     interrupted = closeTurn(agentId, state, "canceled", null, new Date().toISOString());
     state.prevSessionCostUsd = null;
     state.costBaselineUncertain = false;
@@ -101,16 +143,10 @@ export function noteUsage(state: AgentState, snapshot: AgentSnapshotLike): TurnR
     state.open.model ??= state.model;
   }
   const active = snapshot.activeTurn;
-  if (active && state.open && active.turnId !== state.open.turnId) {
-    // A newer turn proves that an ending turn has finished draining.
-    if (!state.open.ending) return interrupted;
-    interrupted = closeTurn(snapshot.id, state, 'unknown', null, new Date().toISOString());
-  }
-  const closedReplay = active && active.turnId === state.lastClosedTurnId && active.turnId !== state.open?.turnId
-    && (!active.startedAt || !state.lastClosedAt || Date.parse(active.startedAt) <= Date.parse(state.lastClosedAt));
-  if (closedReplay && tokenScope(state) === 'turn') return interrupted;
   const observation = tokenObservation(snapshot.lastUsage);
   const isNew = observation !== null && (state.lastObservation === null || !sameTokens(state.lastObservation, observation));
+  // Every snapshot becomes the replay baseline, also one that names another turn:
+  // a later snapshot that repeats it is not new usage for the open turn.
   if (observation) {
     state.lastObservation = state.lastObservation && !isNew
       ? mergeObservation(state.lastObservation, observation) : observation;
@@ -120,8 +156,28 @@ export function noteUsage(state: AgentState, snapshot: AgentSnapshotLike): TurnR
   if (usage && Number.isFinite(usage.contextWindowUsedTokens) && Number.isFinite(usage.contextWindowMaxTokens)) {
     state.lastCtx = { used: usage.contextWindowUsedTokens!, max: usage.contextWindowMaxTokens! };
   }
+  // Usage follows the turn that the snapshot names, never the turn that happens to be open.
+  if (state.draining && active?.turnId === state.draining.turnId) {
+    if (isNew) settleDraining(snapshot.id, state, observation);
+    return interrupted;
+  }
+  if (active && state.open && active.turnId !== state.open.turnId) {
+    // A newer turn proves that an ending turn has finished draining, except on a
+    // late-usage harness, whose interrupted prompt reports its usage after that.
+    if (!state.open.ending) return interrupted;
+    if (late(state) && !state.open.observations.length) drainOpenTurn(snapshot.id, state, new Date().toISOString());
+    else interrupted = closeTurn(snapshot.id, state, 'unknown', null, new Date().toISOString());
+  }
+  const closedReplay = active && active.turnId === state.lastClosedTurnId && active.turnId !== state.open?.turnId
+    && (!active.startedAt || !state.lastClosedAt || Date.parse(active.startedAt) <= Date.parse(state.lastClosedAt));
   // Cumulative/unknown late observations remain visible as snapshots only.
   if (closedReplay) return interrupted;
+  // On a late-usage harness the open turn reports its own usage only at its end, so
+  // new usage before that belongs to the turn that is still draining.
+  if (state.draining && isNew && !state.open?.ending) {
+    settleDraining(snapshot.id, state, observation);
+    return interrupted;
+  }
   if (active?.turnId === state.lastClosedTurnId) state.lastClosedTurnId = null;
   if (!state.open && !active) {
     state.usageGapPending = false;
@@ -147,7 +203,7 @@ export function noteUsage(state: AgentState, snapshot: AgentSnapshotLike): TurnR
   }
   // The first changed session snapshot after the outcome is the final drain:
   // the harness publishes it only once, and only when usage changed.
-  if (open.ending && isNew && tokenScope({ provider: open.provider ?? state.provider }) === 'session') {
+  if (open.ending && isNew && (late(state, open) || tokenScope({ provider: open.provider ?? state.provider }) === 'session')) {
     return closeTurn(snapshot.id, state, open.ending.status, null, open.ending.endedAt) ?? interrupted;
   }
   return interrupted;
@@ -157,11 +213,14 @@ export function markUsageGap(state: AgentState): void {
   state.costBaselineUncertain = true;
   state.usageGapPending = true;
   if (state.open) state.open.usageGap = true;
+  if (state.draining) state.draining.usageGap = true;
 }
 
 /** Only a refreshed/restored snapshot can establish what survived a delivery gap. */
 export function reconcileUsage(state: AgentState, snapshot: AgentSnapshotLike): TurnRecord[] {
   markUsageGap(state);
+  // Its usage may have arrived during the gap; it is not attributed after the fact.
+  settleDraining(snapshot.id, state);
   const records: TurnRecord[] = [];
   const active = snapshot.activeTurn;
   const open = state.open;
@@ -177,18 +236,24 @@ export function reconcileUsage(state: AgentState, snapshot: AgentSnapshotLike): 
 }
 /** Records a hook outcome; the stream outcome, when present, remains authoritative. */
 export function endLifecycleTurn(state: AgentState, turnId: string | null, status: TurnRecord['status'], at: string): boolean {
-  if (!state.open || state.open.turnId !== turnId) return false;
-  state.open.ending ??= { status, endedAt: at, from: 'hook' };
+  const turn = state.open?.turnId === turnId ? state.open : state.draining?.turnId === turnId ? state.draining : null;
+  if (!turn) return false;
+  turn.ending ??= { status, endedAt: at, from: 'hook' };
   return true;
 }
 export function startLifecycleTurn(agentId: string, state: AgentState, turnId: string | null, at: string): TurnRecord | null {
   // A delayed hook must not resurrect the turn already completed on the stream.
-  if (state.open?.turnId === turnId || state.lastClosedTurnId === turnId) return null;
+  if (state.open?.turnId === turnId || state.lastClosedTurnId === turnId || state.draining?.turnId === turnId) return null;
   const previous = interruptOpenTurn(agentId, state, at);
   openTurn(state, turnId, at);
   return previous;
 }
 function interruptOpenTurn(agentId: string, state: AgentState, at: string): TurnRecord | null {
+  // An interrupted prompt of a late-usage harness reports its usage after the next turn starts.
+  if (state.open && late(state) && !state.open.observations.length) {
+    drainOpenTurn(agentId, state, at);
+    return null;
+  }
   const gap = !!state.open?.usageGap;
   const previous = closeTurn(agentId, state, gap ? 'unknown' : 'canceled', null, at);
   if (previous && gap) previous.source = `recovered_gap:${previous.source}`;
@@ -203,7 +268,7 @@ export function streamTurn(state: AgentState, payload: PaseoAgentTimelineEvent):
     case "thread_started": return sessionChanged(payload.agentId, state, event.sessionId);
     case "turn_started": {
       const id = event.turnId ?? null;
-      if (state.open?.turnId === id) return null;
+      if (state.open?.turnId === id || (id !== null && state.draining?.turnId === id)) return null;
       if (id === state.lastClosedTurnId && state.lastClosedAt && Date.parse(at) <= Date.parse(state.lastClosedAt)) return null;
       const previous = interruptOpenTurn(payload.agentId, state, at);
       openTurn(state, id, at);
@@ -212,15 +277,26 @@ export function streamTurn(state: AgentState, payload: PaseoAgentTimelineEvent):
     case "turn_completed":
     case "turn_failed":
     case "turn_canceled": {
-      if (event.turnId && state.open?.turnId && event.turnId !== state.open.turnId) return null;
-      if (!state.open) return null;
       const status = event.type === "turn_completed" ? "completed" : event.type === "turn_failed" ? "failed" : "canceled";
       const usage = event.type === "turn_completed" ? event.usage ?? null : null;
+      const draining = state.draining;
+      if (draining && event.turnId && event.turnId === draining.turnId && event.turnId !== state.open?.turnId) {
+        // The stream outcome of a draining turn replaces the outcome assumed at interruption.
+        if (draining.ending?.from !== 'stream') draining.ending = { status, endedAt: at, from: 'stream' };
+        const final = tokenObservation(usage);
+        if (final) settleDraining(payload.agentId, state, final);
+        return null;
+      }
+      if (event.turnId && state.open?.turnId && event.turnId !== state.open.turnId) return null;
+      if (!state.open) return null;
       if (state.open.ending?.from !== 'stream') state.open.ending = { status, endedAt: at, from: 'stream' };
       // OMP reports no terminal usage and publishes its final session snapshot
       // only after turn_completed, on the separate agent_update channel.
       if (status === 'completed' && !tokenObservation(usage)
           && tokenScope({ provider: state.open.provider ?? state.provider }) === 'session') return null;
+      // A late-usage harness publishes the usage of every outcome, also of a
+      // canceled prompt, on agent_update; it can arrive after this event.
+      if (!tokenObservation(usage) && late(state) && !state.open.observations.length) return null;
       return closeTurn(payload.agentId, state, status, usage, at);
     }
     default: return null;
