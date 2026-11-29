@@ -1,11 +1,11 @@
-import { closeTurn, createState, markUsageGap, reconcileUsage, noteUsage, startLifecycleTurn, streamTurn, endLifecycleTurn, type AgentState, type AgentSnapshotLike } from "./turns.ts";
+import { closeTurn, createState, markUsageGap, reconcileUsage, noteUsage, settleDraining, startLifecycleTurn, streamTurn, endLifecycleTurn, takeSettled, type AgentState, type AgentSnapshotLike } from "./turns.ts";
 import { loadJournal, saveJournal } from "./journal.ts";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
 import { subscribeAgents } from "../shared/agents.ts";
 import type { CatalogSubscription } from '../shared/catalog-subscription.ts';
 import type { PaseoAgent, PaseoAgentTimelineEvent, PaseoApi } from "./paseo-types.ts";
 import type { AgentUsageRow, InFlight, OverviewResult, Summary, SyncResult, TurnRecord, UsageSnapshot } from "../shared/ledger.ts";
-import { freshInput, tokenScope, usageSemantics } from "../shared/semantics.ts";
+import { freshInput, lateTurnUsage, tokenScope, usageSemantics } from "../shared/semantics.ts";
 import { finalizeTurn } from '../shared/aggregate.ts';
 import { ensurePricing, enrichTurn } from "./pricing.ts";
 import {
@@ -75,7 +75,7 @@ function peekState(agentId: string): AgentState | undefined {
 }
 function moveToRetired(agentId: string): void {
   const state = agents.get(agentId);
-  if (!state || state.open) return;
+  if (!state || state.open || state.draining) return;
   agents.delete(agentId);
   retired.set(agentId, state);
   retiredChanged.add(agentId);
@@ -101,6 +101,13 @@ function persist(record: TurnRecord | null): void {
   persistence = persistence.catch(() => undefined).then(drainRecords);
   void persistence.catch((error) => console.error("token-ledger: failed to persist turn", error));
 }
+/** Persists a transition's record and the drained turns it settled, then arms drain timers. */
+function settle(agentId: string, state: AgentState, record: TurnRecord | null = null): void {
+  for (const drained of takeSettled(state)) persist(drained);
+  persist(record);
+  if (state.open?.ending) scheduleSettle(agentId, state, state.open);
+  if (state.draining) scheduleSettle(agentId, state, state.draining);
+}
 /** Resolves after the records closed so far are on disk. RPC reads do not need it. */
 export async function whenPersisted(): Promise<void> {
   await persistence.catch(() => undefined);
@@ -121,33 +128,38 @@ function stateFor(agentId: string): AgentState {
 export function observeStream(payload: PaseoAgentTimelineEvent): void {
   if (stopped) return;
   const state = stateFor(payload.agentId);
-  persist(streamTurn(state, payload));
-  if (state.open?.ending) scheduleSettle(payload.agentId, state);
+  settle(payload.agentId, state, streamTurn(state, payload));
 }
 // OMP publishes its final usage only when it changed, so a missing drain
 // snapshot is normal. The bound covers its async stats read, not its 3s poll.
 const SESSION_DRAIN_MS = 2000;
+// An ACP prompt reports its usage when the agent answers the prompt, also after
+// a cancel. The bound covers that answer; usage after it is not attributed.
+const LATE_USAGE_MS = 5000;
 const STREAM_SETTLE_MS = 250;
-function scheduleSettle(agentId: string, state: AgentState): void {
-  const open = state.open;
-  if (!open?.ending) return;
-  const key = open.key;
+function scheduleSettle(agentId: string, state: AgentState, turn: NonNullable<AgentState['open']> | null = state.open): void {
+  if (!turn?.ending) return;
+  const key = turn.key;
   if (terminalTimers.has(key)) return;
-  const session = tokenScope({ provider: open.provider ?? state.provider }) === 'session';
+  const provider = turn.provider ?? state.provider;
+  const delay = lateTurnUsage(provider) ? LATE_USAGE_MS
+    : tokenScope({ provider }) === 'session' ? SESSION_DRAIN_MS : STREAM_SETTLE_MS;
   // The stream carries terminal usage; the hook independently carries outcome.
   // Give the usage a brief chance to settle, then finalize observed facts only.
-  const settle = () => {
+  const fire = () => {
     terminalTimers.delete(key);
     if (state.open?.key === key) persist(closeTurn(agentId, state, state.open.ending?.status ?? 'unknown', null, new Date().toISOString()));
+    else if (state.draining?.key === key) settleDraining(agentId, state);
+    for (const drained of takeSettled(state)) persist(drained);
   };
-  terminalTimers.set(key, { timer: setTimeout(settle, session ? SESSION_DRAIN_MS : STREAM_SETTLE_MS), settle });
+  terminalTimers.set(key, { timer: setTimeout(fire, delay), settle: fire });
 }
 export async function observeStart(event: PluginHookPayload<"agent.turn.before">, paseo: PaseoApi): Promise<void> {
   await ensureTracker(paseo);
   if (stopped) return;
   const state = stateFor(event.agent.id);
   state.provider = event.agent.provider;
-  persist(startLifecycleTurn(event.agent.id, state, event.turnId, new Date().toISOString()));
+  settle(event.agent.id, state, startLifecycleTurn(event.agent.id, state, event.turnId, new Date().toISOString()));
   await prepareAgent(paseo, event.agent.id);
 }
 export async function observeEnd(event: PluginHookPayload<"agent.turn.after">, paseo: PaseoApi): Promise<void> {
@@ -156,13 +168,15 @@ export async function observeEnd(event: PluginHookPayload<"agent.turn.after">, p
   const state = stateFor(event.agent.id);
   if (!endLifecycleTurn(state, event.turnId, event.outcome.kind, new Date().toISOString())) return;
   checkpoint();
-  scheduleSettle(event.agent.id, state);
+  settle(event.agent.id, state);
 }
 function retireAgent(id: string, gap = false): void {
   needsReconcile.delete(id);
   const state = agents.get(id);
   if (state) {
     if (gap) markUsageGap(state);
+    settleDraining(id, state);
+    for (const drained of takeSettled(state)) persist(drained);
     const record = closeTurn(id, state, gap ? 'unknown' : 'canceled', null, new Date().toISOString());
     if (record && gap) record.source = `recovered_gap:${record.source}`;
     persist(record);
@@ -181,10 +195,11 @@ function watchAgent(agent: AgentSnapshotLike, restored = false): void {
     if (record) record.source = `recovered_interruption:${record.source}`;
     persist(record);
   }
+  const state = stateFor(agent.id);
   if (restored) {
-    for (const record of reconcileUsage(stateFor(agent.id), agent)) persist(record);
-    checkpoint();
-  } else persist(noteUsage(stateFor(agent.id), agent));
+    for (const record of reconcileUsage(state, agent)) persist(record);
+    settle(agent.id, state);
+  } else settle(agent.id, state, noteUsage(state, agent));
   void subscriptions?.watch(agent.id).catch(() => {});
 }
 export async function prepareAgent(paseo: PaseoApi, agentId: string): Promise<void> {
@@ -214,7 +229,11 @@ export function ensureTracker(paseo: PaseoApi): Promise<void> {
     journalLoaded = true;
     // Recover an already-appended turn from a checkpoint taken before closure.
     const recorded = new Map(allRecords().map((record) => [record.id, record]));
-    for (const state of agents.values()) {
+    for (const [id, state] of agents) {
+      // The drain window of a checkpointed draining turn has passed during the restart.
+      if (state.draining && recorded.has(state.draining.key)) state.draining = null;
+      settleDraining(id, state);
+      for (const drained of takeSettled(state)) pendingRecords.set(drained.id, drained);
       const record = state.open ? recorded.get(state.open.key) : undefined;
       if (record) {
         state.open = null;

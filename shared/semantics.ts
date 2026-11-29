@@ -5,7 +5,9 @@ export type TokenScope = 'turn' | 'session' | 'unknown';
 const CLAUDE = /^(?:claude|anthropic)(?:$|[-/:])/i;
 const CODEX = /^codex(?:$|[-/:])/i;
 const OMP = /^omp(?:$|[-/:])/i;
-const known = (provider: string) => CLAUDE.test(provider) || CODEX.test(provider) || OMP.test(provider);
+const ANTIGRAVITY = /^antigravity(?:$|[-/:])/i;
+const known = (provider: string) => CLAUDE.test(provider) || CODEX.test(provider) || OMP.test(provider)
+  || ANTIGRAVITY.test(provider);
 
 // Custom providers declared with `extends` in the daemon config run their base harness.
 let bases = new Map<string, string>();
@@ -40,7 +42,24 @@ export function providerSemantics(provider: string | null): {
   // Without branch epochs and final-drain ordering, neither tokens nor cost
   // can safely be differenced into turns.
   if (OMP.test(harness)) return { tokens: 'session', cost: 'unknown' };
+  // Paseo's ACP connection reports the usage of each prompt response; no cost.
+  if (ANTIGRAVITY.test(harness)) return { tokens: 'turn', cost: 'unknown' };
   return { tokens: 'unknown', cost: 'unknown' };
+}
+
+/**
+ * The usage of a turn arrives only as an agent snapshot around its outcome, and
+ * the outcome event has none (Paseo ACP providers, verified in 0.18.1). Snapshots
+ * between two prompt responses repeat the previous response's usage, even when
+ * they name a newer active turn.
+ */
+export function lateTurnUsage(provider: string | null): boolean {
+  return ANTIGRAVITY.test(harnessOf(provider) ?? '');
+}
+
+/** OpenRouter namespace for the bare model IDs that a harness reports. */
+export function modelNamespace(provider: string | null): string | null {
+  return ANTIGRAVITY.test(harnessOf(provider) ?? '') ? 'google' : null;
 }
 
 export function tokenScope(record: { provider: string | null; harness?: string | null; tokenScope?: TokenScope }): TokenScope {
@@ -51,7 +70,7 @@ export function tokenScope(record: { provider: string | null; harness?: string |
 
 export function usageSemantics(provider: string | null): UsageSemantics | null {
   const harness = harnessOf(provider) ?? '';
-  if (CLAUDE.test(harness) || OMP.test(harness)) return { inputIncludesCached: false };
+  if (CLAUDE.test(harness) || OMP.test(harness) || ANTIGRAVITY.test(harness)) return { inputIncludesCached: false };
   if (CODEX.test(harness)) return { inputIncludesCached: true };
   return null;
 }
