@@ -6,6 +6,7 @@ import type { CostSource, TurnRecord, TurnRow } from "../shared/ledger.ts";
 import { canonicalModel, costBreakdownWithPricing, knownCost, modelPricing, partialCost, type CostBreakdown, type ModelPricing } from "../shared/pricing.ts";
 import { freshInput, minPromptTokens, modelNamespace, promptTokens, providerBasesRevision, tokenScope, usageSemantics } from "../shared/semantics.ts";
 import { getPreferences, preferencesRevision } from './preferences.ts';
+import { notifyLedgerFeed } from './feed.ts';
 
 type PriceTier = ModelPricing & { upToInputTokens?: number };
 type PriceEntry = { providers?: string[]; model: string; aliases?: string[]; tiers: PriceTier[] };
@@ -64,6 +65,7 @@ let overridePrices: PriceEntry[] = [];
 let openRouterPrices: OpenRouterPrice[] = [];
 let loadPromise: Promise<void> | null = null;
 let revision = 0;
+function bumpRevision() { revision++; notifyLedgerFeed(); }
 export const pricingRevision = () => `${revision}:${preferencesRevision()}:${providerBasesRevision()}`;
 
 async function loadOverrides(): Promise<void> {
@@ -126,7 +128,7 @@ function refreshPrices(): void {
     await mkdir(DATA_DIR, { recursive: true });
     await writeFile(OPENROUTER_CACHE_FILE, `${JSON.stringify(cached)}\n`, "utf8");
     openRouterPrices = prices;
-    revision++;
+    bumpRevision();
     nextRefresh = Date.now() + OPENROUTER_MAX_AGE_MS;
   })().catch((error) => {
     console.error("token-ledger: OpenRouter pricing refresh failed; using cached prices", error);
@@ -136,14 +138,14 @@ function refreshPrices(): void {
 /** Local pricing is available immediately; remote freshness never blocks RPC. */
 export async function ensurePricing(): Promise<void> {
   loadPromise ??= Promise.all([loadOverrides(), loadCachedPrices()]).then(() => {
-    revision++; nextOverrideCheck = Date.now() + 30000;
+    bumpRevision(); nextOverrideCheck = Date.now() + 30000;
   }).catch((error) => { loadPromise = null; throw error; });
   await loadPromise;
   if (Date.now() >= nextOverrideCheck) {
     nextOverrideCheck = Date.now() + 30000;
     try {
       const prices = PriceFileSchema.parse(JSON.parse(await readFile(PRICE_FILE, 'utf8'))).prices;
-      if (JSON.stringify(prices) !== JSON.stringify(overridePrices)) { overridePrices = prices; revision++; }
+      if (JSON.stringify(prices) !== JSON.stringify(overridePrices)) { overridePrices = prices; bumpRevision(); }
     } catch (error) { console.error('token-ledger: retaining last valid pricing overrides', error); }
   }
   refreshPrices();

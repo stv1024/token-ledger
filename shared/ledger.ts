@@ -1,4 +1,4 @@
-import { defineRpc } from "@getpaseo/plugin";
+import { defineRpc, defineSubscription } from "@getpaseo/plugin";
 import { z } from "zod";
 
 export const TurnRecordSchema = z.object({
@@ -148,6 +148,12 @@ export const UsageSnapshotSchema = z.object({
 export type UsageSnapshot = z.infer<typeof UsageSnapshotSchema>;
 
 
+const SyncInputSchema = z.object({
+  agentId: z.string(),
+  knownRecordsRevision: z.string().optional(),
+  limit: z.number().int().positive().max(200).optional(),
+});
+
 const SyncOutputSchema = z.object({
   recordsRevision: z.string(),
   inFlight: InFlightSchema.nullable(),
@@ -162,12 +168,15 @@ export type SyncResult = z.infer<typeof SyncOutputSchema>;
 
 export const ledgerSync = defineRpc({
   name: "ledger.sync",
-  input: z.object({
-    agentId: z.string(),
-    knownRecordsRevision: z.string().optional(),
-    limit: z.number().int().positive().max(200).optional(),
-  }),
+  input: SyncInputSchema,
   output: SyncOutputSchema,
+});
+
+/** Pushes the same payload as `ledger.sync` when the panel or pill data changes. */
+export const ledgerSyncFeed = defineSubscription({
+  name: "ledger.sync.subscribe",
+  input: SyncInputSchema.omit({ knownRecordsRevision: true }),
+  event: SyncOutputSchema,
 });
 
 export const AgentUsageRowSchema = z.object({
@@ -191,6 +200,11 @@ export const OverviewGroupSchema = z.object({
 });
 export type OverviewGroup = z.infer<typeof OverviewGroupSchema>;
 
+const OverviewInputSchema = z.object({
+  /** Only turns that ended at or after this instant. The client owns the time zone. */
+  since: z.iso.datetime().optional(),
+});
+
 const OverviewOutputSchema = z.object({
   groups: z.array(OverviewGroupSchema),
   totals: SummarySchema,
@@ -199,11 +213,15 @@ export type OverviewResult = z.infer<typeof OverviewOutputSchema>;
 
 export const ledgerOverview = defineRpc({
   name: "ledger.overview",
-  input: z.object({
-    /** Only turns that ended at or after this instant. The client owns the time zone. */
-    since: z.iso.datetime().optional(),
-  }),
+  input: OverviewInputSchema,
   output: OverviewOutputSchema,
+});
+
+/** Pushes the same payload as `ledger.overview` when the overview changes. */
+export const ledgerOverviewFeed = defineSubscription({
+  name: "ledger.overview.subscribe",
+  input: OverviewInputSchema,
+  event: OverviewOutputSchema,
 });
 
 export const ledgerEnsure = defineRpc({

@@ -14,6 +14,3 @@ export const preferences = defineSettings({
 });
 export type Preferences = z.infer<typeof preferences.schema>;
 export const DEFAULT_PREFERENCES = preferences.schema.parse({});
-export function refreshIntervalMs(value: Preferences['refreshInterval'], active: boolean): number {
-  return value === 'relaxed' ? (active ? 10000 : 60000) : (active ? 3000 : 30000);
-}

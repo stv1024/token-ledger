@@ -1,5 +1,6 @@
 import type { PaseoApi } from './paseo-types.ts';
 import { setProviderBases } from '../shared/semantics.ts';
+import { notifyLedgerFeed } from './feed.ts';
 
 const MAX_AGE_MS = 30_000;
 let loadedAt = 0;
@@ -23,6 +24,7 @@ export function refreshProviderBases(paseo: PaseoApi): Promise<void> {
         if (typeof base === 'string' && base && base !== name) bases[name] = base;
       }
       setProviderBases(bases);
+      notifyLedgerFeed();
     } catch (error) {
       console.error('token-ledger: could not read provider config; keeping known provider names', error instanceof Error ? error.message : error);
     } finally {

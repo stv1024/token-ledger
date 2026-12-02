@@ -1,5 +1,6 @@
 import type { PluginServerContext, PluginSettingsState } from '@getpaseo/plugin/server';
 import { preferences, DEFAULT_PREFERENCES } from '../shared/preferences.ts';
+import { notifyLedgerFeed } from './feed.ts';
 
 let current = DEFAULT_PREFERENCES;
 let revision = 0;
@@ -17,7 +18,7 @@ export function initializePreferences(server: PluginServerContext) {
       return;
     }
     const next = preferences.schema.parse(state.values);
-    if (JSON.stringify(next) !== JSON.stringify(current)) { current = next; revision++; }
+    if (JSON.stringify(next) !== JSON.stringify(current)) { current = next; revision++; notifyLedgerFeed(); }
   };
   const unsubscribe = settings.subscribe((state) => { notifications++; apply(state); });
   const beforeRead = notifications;

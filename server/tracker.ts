@@ -20,6 +20,8 @@ import { addSummary, readModel, summaryFromRows, EMPTY_SUMMARY } from "./read-mo
 import { Catalog } from "./catalog.ts";
 import { TimelinePublisher } from "./timeline.ts";
 import { TimelineSubscriptions } from './subscriptions.ts';
+import { notifyLedgerFeed, runFeed, type FeedTiming } from './feed.ts';
+import { getPreferences } from './preferences.ts';
 const catalog = new Catalog();
 const publisher = new TimelinePublisher();
 const liveRecords = new Set<string>();
@@ -98,6 +100,7 @@ function persist(record: TurnRecord | null): void {
   if (!record) return;
   pendingRecords.set(record.id, record);
   if (!record.source.startsWith("recovered_")) liveRecords.add(record.id);
+  notifyLedgerFeed();
   persistence = persistence.catch(() => undefined).then(drainRecords);
   void persistence.catch((error) => console.error("token-ledger: failed to persist turn", error));
 }
@@ -160,6 +163,7 @@ export async function observeStart(event: PluginHookPayload<"agent.turn.before">
   const state = stateFor(event.agent.id);
   state.provider = event.agent.provider;
   settle(event.agent.id, state, startLifecycleTurn(event.agent.id, state, event.turnId, new Date().toISOString()));
+  notifyLedgerFeed();
   await prepareAgent(paseo, event.agent.id);
 }
 export async function observeEnd(event: PluginHookPayload<"agent.turn.after">, paseo: PaseoApi): Promise<void> {
@@ -169,6 +173,7 @@ export async function observeEnd(event: PluginHookPayload<"agent.turn.after">, p
   if (!endLifecycleTurn(state, event.turnId, event.outcome.kind, new Date().toISOString())) return;
   checkpoint();
   settle(event.agent.id, state);
+  notifyLedgerFeed();
 }
 function retireAgent(id: string, gap = false): void {
   needsReconcile.delete(id);
@@ -186,6 +191,7 @@ function retireAgent(id: string, gap = false): void {
     retiredChanged.add(id);
     checkpoint();
   }
+  notifyLedgerFeed();
   subscriptions?.unwatch(id);
 }
 function watchAgent(agent: AgentSnapshotLike, restored = false): void {
@@ -200,6 +206,7 @@ function watchAgent(agent: AgentSnapshotLike, restored = false): void {
     for (const record of reconcileUsage(state, agent)) persist(record);
     settle(agent.id, state);
   } else settle(agent.id, state, noteUsage(state, agent));
+  notifyLedgerFeed();
   void subscriptions?.watch(agent.id).catch(() => {});
 }
 export async function prepareAgent(paseo: PaseoApi, agentId: string): Promise<void> {
@@ -481,6 +488,41 @@ export async function handleOverview(input: { since?: string }, context: { paseo
     });
 
   return { groups, totals };
+}
+
+type FeedContext<Event> = { paseo: PaseoApi; push(event: Event): Promise<void>; signal: AbortSignal };
+
+/**
+ * Streams the panel and pill payload. After the first push, records are empty
+ * while their revision stays the same, so live usage does not resend history.
+ */
+export function serveSync(
+  input: { agentId: string; limit?: number },
+  context: FeedContext<SyncResult>,
+  timing?: FeedTiming,
+): Promise<void> {
+  let knownRecordsRevision: string | undefined;
+  return runFeed(context, async () => {
+    const result = await handleSync({ ...input, knownRecordsRevision }, context);
+    knownRecordsRevision = result.recordsRevision;
+    return result;
+  }, timing ?? feedCadence());
+}
+
+/** A relaxed preference slows live pushes; changes apply to newly opened views. */
+function feedCadence(): FeedTiming {
+  return getPreferences().refreshInterval === 'relaxed'
+    ? { debounceMs: 10_000, safetyMs: 60_000 }
+    : {};
+}
+
+/** Streams the overview payload for one client range. */
+export function serveOverview(
+  input: { since?: string },
+  context: FeedContext<OverviewResult>,
+  timing?: FeedTiming,
+): Promise<void> {
+  return runFeed(context, () => handleOverview(input, context), timing ?? feedCadence());
 }
 
 export async function handleEnsure(_input: object, context: { paseo: PaseoApi }): Promise<{ tracking: boolean }> {

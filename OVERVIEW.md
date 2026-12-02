@@ -13,7 +13,7 @@ The plugin settings page on each host has six options:
 - **OpenRouter reference prices** lets the plugin download the public model price list from `openrouter.ai` in the background and cache it for 24 hours. The request carries no tokens, prompts, or usage data. Turn it off to stop the download and stop using those prices.
 - **Built-in fallback prices** controls estimates when no custom or OpenRouter price matches a model.
 - **Custom prices override reported costs** uses your matching custom price instead of the cost the runtime reports. Use it for local or unbilled models. It is off by default.
-- **Refresh frequency** selects normal or relaxed polling. Live updates still refresh the views immediately.
+- **Live update frequency** selects normal (1 second) or relaxed (10 seconds) pushed updates.
 
 The ledger is a JSON Lines file on the daemon host, `~/.paseo/plugins/token-ledger/` (or under `PASEO_HOME`), retaining 2,000 records. It stores observed usage, timestamps, identity, scope and quality, not prompts, responses, tool arguments or credentials. Older records remain readable and are reinterpreted without rewriting them. `pricing.json` starts empty and preserves your existing prices. Full model IDs and explicit aliases prevent unrelated routes from sharing a guessed price. History does not sync between hosts.
 

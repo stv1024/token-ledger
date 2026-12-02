@@ -25,7 +25,7 @@ export function TokenLedgerSettings({ theme }: PluginSurfaceProps) {
         <SettingsCard>
           <SettingsSwitch label="Timeline summaries" hint="Add a usage summary after each newly finished turn. Changes apply to future summaries." value={settings.values.timelineSummaries} disabled={settings.saving} onValueChange={(timelineSummaries) => save({ timelineSummaries })} />
           <SettingsSwitch label="Summaries without usage" hint="Add a summary after turns that report no usage or cost." value={settings.values.timelineUnavailableSummaries} disabled={settings.saving} onValueChange={(timelineUnavailableSummaries) => save({ timelineUnavailableSummaries })} />
-          <SettingsSelect label="Refresh frequency" hint="Live usage updates still refresh automatically when they arrive." value={settings.values.refreshInterval} disabled={settings.saving} options={[{ label: 'Normal · 3s active / 30s idle', value: 'normal' }, { label: 'Relaxed · 10s active / 60s idle', value: 'relaxed' }]} onValueChange={(refreshInterval) => save({ refreshInterval })} />
+          <SettingsSelect label="Live update frequency" hint="How often pushed usage changes reach open views. Changes apply to newly opened views." value={settings.values.refreshInterval} disabled={settings.saving} options={[{ label: 'Normal · 1s', value: 'normal' }, { label: 'Relaxed · 10s', value: 'relaxed' }]} onValueChange={(refreshInterval) => save({ refreshInterval })} />
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title="Cost estimates">

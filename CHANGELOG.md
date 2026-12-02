@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Add a **Summaries without usage** setting under Display, on by default. Turns that report no usage or cost still get a Timeline summary; turn the switch off to stop new rows for them. Existing rows and the ledger are unchanged.
+- Replace client polling with plugin subscriptions. The panel, pill, sidebar, and overview now receive pushed changes over `defineSubscription` and `useSubscription`; the `refetchInterval` timers are gone, and unchanged history is not sent again. This needs Paseo 0.16.0 or newer, so the minimum is now **0.16.0**; Paseo 0.15 users should stay on v0.10.0. The refresh preference now sets the push cadence: normal 1 second, relaxed 10 seconds (changes apply to newly opened views).
 
 ## v0.10.0 (2026-11-30) — late usage follows its turn, Antigravity support
 

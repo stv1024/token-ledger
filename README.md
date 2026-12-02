@@ -42,7 +42,7 @@ Per-turn LLM token usage and cost for [Paseo](https://paseo.sh) agents — an ag
 
 ## Compatibility
 
-TokenLedger requires **Paseo 0.15.0 or newer**, on both the daemon and the app, without an upper version limit. It uses the `addHook` lifecycle hooks that Paseo 0.15 added, and the agent panel and UI imports that replace APIs Paseo removes in April 2027. The verified host is **0.16.1**; allowing newer versions is not a claim that every future release has been tested. SDK development dependencies are pinned to 0.15.0, with CI checks against the pin, 0.16.1, and the latest published SDK. See the [compatibility policy and verification notes](docs/compatibility.md).
+TokenLedger requires **Paseo 0.16.0 or newer**, on both the daemon and the app, without an upper version limit. It uses plugin subscriptions (`defineSubscription` and `useSubscription`) that Paseo 0.16 added, the `addHook` lifecycle hooks from 0.15, and the agent panel and UI imports that replace APIs Paseo removes in April 2027. The verified host is **0.16.1**; allowing newer versions is not a claim that every future release has been tested. SDK development dependencies are pinned to 0.16.1, with CI checks against 0.16.0, the pin, and the latest published SDK. See the [compatibility policy and verification notes](docs/compatibility.md).
 
 Paseo 0.11–0.14 users should stay on `v0.8.5`; Paseo 0.9.1–0.10.x users on `v0.6.3`; Paseo 0.8 users on `v0.5.1`; Paseo 0.7 users on `v0.3.1`. Existing `ledger.jsonl` records remain readable; no migration or deletion is required. See the [v0.6.0 release notes](docs/releases/v0.6.0.md) for the 0.9.1 migration details.
 
@@ -50,7 +50,7 @@ The v0.8.0 accounting fixes were also exercised on Paseo 0.11.2. After updating,
 
 ## Install
 
-Install from the [Paseo plugin registry](https://paseo.sh/plugins/stv1024/token-ledger) (Paseo 0.15.0 or newer):
+Install from the [Paseo plugin registry](https://paseo.sh/plugins/stv1024/token-ledger) (Paseo 0.16.0 or newer):
 
 ```bash
 paseo plugin add stv1024/token-ledger
@@ -96,7 +96,7 @@ Open the gear on the overview, the **Open TokenLedger Settings** command, or **S
 - **OpenRouter reference prices** controls both cached reference prices and background catalog refresh.
 - **Built-in fallback prices** controls estimates when neither custom nor enabled OpenRouter pricing matches.
 - **Custom prices override reported costs** (off by default) uses a matching `pricing.json` price instead of the runtime-reported cost, for example for local models that a runtime prices at a list-price fallback. Add `providers` to an entry to limit it to one provider. OpenRouter and built-in prices never replace a reported cost. The reported value stays in the ledger file, so turning the option off restores it.
-- **Refresh frequency** selects normal (3 seconds active / 30 seconds idle) or relaxed (10 / 60 seconds) fallback polling. Live updates still trigger refreshes.
+- **Live update frequency** selects normal (1 second) or relaxed (10 seconds) pushed updates. Changes apply to newly opened views.
 
 Settings apply without a plugin reload and are shared by clients of that host. By default, reported costs and `pricing.json` overrides retain priority. These preferences do not alter ledger retention or erase history.
 

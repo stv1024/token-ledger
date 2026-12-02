@@ -1,6 +1,6 @@
 # AGENTS.md — 开发调试速查
 
-TokenLedger 最低支持 Paseo v0.15.0，不设版本上限（id `token-ledger`，SDK 开发依赖固定 0.15.0；已验证宿主 0.16.1）。0.11–0.14 用户留在 v0.8.5，0.9.1–0.10.x 用户留在 v0.6.3。允许加载不代表所有未来版本均已实测；兼容策略与验证记录见 `docs/compatibility.md`。**若存在 `AGENTS.local.md`（gitignore，本机专用），先读它——本机路径、工具链怪癖、测试 provider、账号事项都在那里，其内容优先于本文件。**
+TokenLedger 最低支持 Paseo v0.16.0，不设版本上限（id `token-ledger`，SDK 开发依赖固定 0.16.1；已验证宿主 0.16.1）。0.15 用户留在 v0.10.0，0.11–0.14 用户留在 v0.8.5，0.9.1–0.10.x 用户留在 v0.6.3。允许加载不代表所有未来版本均已实测；兼容策略与验证记录见 `docs/compatibility.md`。**若存在 `AGENTS.local.md`（gitignore，本机专用），先读它——本机路径、工具链怪癖、测试 provider、账号事项都在那里，其内容优先于本文件。**
 
 ## UI 设计理念
 
@@ -35,7 +35,7 @@ paseo agent archive <id>                                  # 测完归档，别�
 
 ## 架构要点（从 daemon 源码验证过，别只信官方文档）
 
-- 自 0.8 起必须分离入口：`index.client.tsx` / `index.server.ts`，代码分别放 `client/`、`server/`、`shared/`。文件后缀不再划分边界；禁止跨端 import。当前 manifest 声明 `requirements.paseo: ">=0.15.0"`；不要仅因宿主次版本升级而新增上限。只有采用必要的新 API 或确认破坏性变更时才调整范围，实测版本单独记录。
+- 自 0.8 起必须分离入口：`index.client.tsx` / `index.server.ts`，代码分别放 `client/`、`server/`、`shared/`。文件后缀不再划分边界；禁止跨端 import。当前 manifest 声明 `requirements.paseo: ">=0.16.0"`；不要仅因宿主次版本升级而新增上限。只有采用必要的新 API 或确认破坏性变更时才调整范围，实测版本单独记录。
 - 服务端 contribute 用 `handle` 和 `addHook`（0.15 起；已弃用的 `on/before` 不再用），`paseo` 在 RPC 和 hook 回调中提供。`addHook("agent.open.before")` 启动订阅，`addHook("agent.turn.before")` 覆盖 reload 后已有会话，`addHook("agent.turn.after")` 给出 outcome；hook 回调必须返回 Promise。客户端 ensure 尽早连接已有会话。**新建 agent 在 agent.open.before 时尚未进入目录，不能在此 refresh 新 agent。**
 - **wire 层 `agent_stream` 没有 `usage_updated`**：轮中 usage 走 `agent_update` upsert 快照（`lastUsage`/`activeTurn`），且必须先 `paseo.agents.list({ subscribe: {} })` 才会推送。turn 生命周期（started/completed/failed/canceled + turnId + 轮末 usage）走 `agents.ref(id).timeline.subscribe`。
 - usage 语义（2026-09-04 实测）：Claude 轮末 usage 是**逐轮**汇总、`totalCostUsd` 是**会话累计**（所以记录里存 delta + raw 两份）；Codex 每次模型请求报一次 `last` 值，多请求轮靠去重求和。快照会把上一轮旧 usage 回放进新一轮——tracker 用 agent 级 `lastObservation` 基线挡掉。
@@ -104,7 +104,7 @@ paseo agent archive <id>                                  # 测完归档，别�
 - `stopTracker` 先落盘（结算 terminal timer、drain、flushStore），再释放 daemon 订阅；timeline 摘要最多等 250ms。宿主停插件有超时，daemon 忙时释放订阅可能很慢。
 - 客户端：总览只显示账本汇总和 active，不随 `lastUsage` 刷新；只有 agent 查询（pill/panel）跟随 lastUsage，节流 1s。
 - 0.16 客户端 `agents.ref` 参数多了 `AgentRef`，`PaseoAgent` 改为从 `agents.subscribe` 的 upsert 事件推导。
-- 订阅（`defineSubscription`/`useSubscription`/`client.subscribe`）0.16 才有，`addHook` 0.15 才有，`addAgentPanel` 0.13 才有（均已查 SDK d.ts）。v0.9.0 已把最低版本提到 0.15，迁出 `/client/react-native`、`server.on/before` 和 `addWorkspacePanel({ context: "agent" })`（面板改 `addAgentPanel`，从 `params.agentId` 取 agent）。订阅推送没做：要把最低版本提到 0.16，总览、徽标、面板仍是轮询。
+- 订阅（`defineSubscription`/`useSubscription`/`client.subscribe`）0.16 才有，`addHook` 0.15 才有，`addAgentPanel` 0.13 才有（均已查 SDK d.ts）。v0.9.0 迁出 `/client/react-native`、`server.on/before` 和 `addWorkspacePanel({ context: "agent" })`（面板改 `addAgentPanel`，从 `params.agentId` 取 agent）。2026-12 起最低版本提到 0.16：`ledger.sync.subscribe` / `ledger.overview.subscribe` 由 `server.handle` 推送，客户端用 `useSubscription` 写回 react-query 缓存，`refetchInterval` 轮询已删除。服务端 `server/feed.ts` 做通知合并（默认 1 s，`refreshInterval: relaxed` 为 10 s，30/60 s 安全重算）；任何改变视图的 tracker 变更都要 `notifyLedgerFeed()`，漏掉只会延迟到安全重算。`records` 在 revision 未变时推空数组，客户端按 revision 合并。
 
 ## 截图
 

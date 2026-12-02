@@ -1,6 +1,7 @@
 import type { PaseoAgent, PaseoApi, PaseoWorkspace, PaseoWorkspaceListResult, PaseoWorkspaceUpdate } from './paseo-types.ts';
 import { includingBackground } from '../shared/background.ts';
 import { subscribeCatalog, type CatalogSubscription } from '../shared/catalog-subscription.ts';
+import { notifyLedgerFeed } from './feed.ts';
 
 type Metadata = Pick<PaseoAgent, 'id' | 'workspaceId' | 'title' | 'provider' | 'model' | 'status' | 'updatedAt' | 'archivedAt'>;
 
@@ -39,6 +40,7 @@ export class Catalog {
       onSnapshot: (workspaces) => {
         this.workspaceNames.clear();
         for (const w of workspaces) this.workspaceNames.set(w.id, w.title ?? w.name);
+        notifyLedgerFeed();
       },
       onUpdate: (update) => {
         if (update.kind === 'upsert') {
@@ -47,6 +49,7 @@ export class Catalog {
         } else {
           this.workspaceNames.delete(update.id);
         }
+        notifyLedgerFeed();
       },
       onError: (error) => console.error('token-ledger: workspace catalog failed', error),
     });

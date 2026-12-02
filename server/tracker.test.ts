@@ -4,8 +4,16 @@ import { mkdtemp, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PaseoApi, PaseoAgentTimelineEvent, PaseoAgentUpdate } from '@getpaseo/client';
-import { ledgerSync, ledgerOverview } from '../shared/ledger.ts';
+import { ledgerSync, ledgerOverview, type OverviewResult, type SyncResult } from '../shared/ledger.ts';
 import { ownedSnapshot } from '../shared/subscription-test-helpers.ts';
+
+async function waitFor(condition: () => boolean, timeoutMs = 2000): Promise<void> {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeoutMs) throw new Error('condition not reached');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
 
 test('tracker starts without UI, serves validated RPCs, normalizes raw disk usage, and cleans up', async () => {
   const home = await mkdtemp(join(tmpdir(), 'token-ledger-tracker-test-'));
@@ -90,6 +98,30 @@ test('tracker starts without UI, serves validated RPCs, normalizes raw disk usag
     const afterRange = ledgerOverview.output.parse(await tracker.handleOverview({since: '2026-09-14T00:00:01.001Z'}, {paseo}));
     assert.equal(afterRange.totals.turns, 0);
     assert.deepEqual(afterRange.groups, []);
+    // Plugin subscriptions push the same payloads; clients do not poll.
+    const feed: SyncResult[] = [];
+    const feedAbort = new AbortController();
+    const served = tracker.serveSync({ agentId: 'a' }, {
+      paseo, signal: feedAbort.signal, push: async (event) => { feed.push(event); },
+    }, { debounceMs: 5, safetyMs: 200 });
+    await waitFor(() => feed.length === 1);
+    assert.equal(feed[0].summary.turns, 1);
+    assert.equal(feed[0].records.length, 1);
+    timeline({ agentId: 'a', timestamp: '2026-09-14T00:00:02Z', event: {type: 'turn_started', provider: 'codex', turnId: 't2'} });
+    await waitFor(() => feed.length >= 2);
+    assert.equal(feed.at(-1)!.inFlight?.turnId, 't2', 'a live turn reaches the pill without a request');
+    assert.deepEqual(feed.at(-1)!.records, [], 'unchanged history is not resent');
+    feedAbort.abort();
+    await served;
+    const overviews: OverviewResult[] = [];
+    const overviewAbort = new AbortController();
+    const servedOverview = tracker.serveOverview({ since: '2026-09-14T00:00:00.000Z' }, {
+      paseo, signal: overviewAbort.signal, push: async (event) => { overviews.push(event); },
+    }, { debounceMs: 5, safetyMs: 200 });
+    await waitFor(() => overviews.length === 1);
+    assert.equal(overviews[0].totals.turns, 1);
+    overviewAbort.abort();
+    await servedOverview;
     await tracker.stopTracker(); assert.equal(removed, 3);
     assert.equal(published.length, 2);
     assert.equal(published[0].id, published[1].id);

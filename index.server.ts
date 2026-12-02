@@ -1,6 +1,6 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { ledgerEnsure, ledgerOverview, ledgerSync } from "./shared/ledger.ts";
-import { ensureTracker, handleEnsure, handleOverview, handleSync, observeStart, observeEnd, prepareAgent, stopTracker } from "./server/tracker.ts";
+import { ledgerEnsure, ledgerOverview, ledgerOverviewFeed, ledgerSync, ledgerSyncFeed } from "./shared/ledger.ts";
+import { ensureTracker, handleEnsure, handleOverview, handleSync, observeStart, observeEnd, prepareAgent, serveOverview, serveSync, stopTracker } from "./server/tracker.ts";
 import { initializePreferences } from './server/preferences.ts';
 import { refreshProviderBases } from './server/providers.ts';
 import type { PaseoApi } from './server/paseo-types.ts';
@@ -11,6 +11,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(ledgerSync, async (input, context) => { await ready(context.paseo); return handleSync(input, context); });
   server.handle(ledgerEnsure, async (input, context) => { await ready(context.paseo); return handleEnsure(input, context); });
   server.handle(ledgerOverview, async (input, context) => { await ready(context.paseo); return handleOverview(input, context); });
+  server.handle(ledgerSyncFeed, async (input, context) => { await ready(context.paseo); await serveSync(input, context); });
+  server.handle(ledgerOverviewFeed, async (input, context) => { await ready(context.paseo); await serveOverview(input, context); });
   // Establish timeline demand before the provider can emit its first turn.
   // Lifecycle hooks run even with no desktop/mobile client connected.
   const beforeOpen = server.addHook("agent.open.before", async ({ request }, { paseo }) => {
