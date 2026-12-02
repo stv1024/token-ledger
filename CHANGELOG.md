@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Add a **Summaries without usage** setting under Display, on by default. Turns that report no usage or cost still get a Timeline summary; turn the switch off to stop new rows for them. Existing rows and the ledger are unchanged.
+
 ## v0.10.0 (2026-11-30) — late usage follows its turn, Antigravity support
 
 Requires Paseo **0.15.0 or newer**, as in v0.9.0; compiled and loaded on 0.18.1. No ledger format changes. Existing records keep the scope stored with them. See the [release notes](docs/releases/v0.10.0.md).

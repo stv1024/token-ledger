@@ -5,6 +5,7 @@ export const preferences = defineSettings({
   id: 'preferences', scope: 'host', version: 1,
   schema: z.object({
     timelineSummaries: z.boolean().default(true),
+    timelineUnavailableSummaries: z.boolean().default(true),
     openRouterPricing: z.boolean().default(true),
     builtinPricing: z.boolean().default(true),
     customPricesOverride: z.boolean().default(false),

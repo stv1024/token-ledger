@@ -92,6 +92,7 @@ Open any agent and pick the **TokenLedger** panel. Server lifecycle hooks start 
 Open the gear on the overview, the **Open TokenLedger Settings** command, or **Settings → Plugins → token-ledger → TokenLedger** on the selected host:
 
 - **Timeline summaries** controls summaries for newly finished turns; existing rows remain intact.
+- **Summaries without usage** (on by default) keeps a summary after turns that report no usage or cost. Turn it off to keep those rows out of the Timeline. It applies only while Timeline summaries are on.
 - **OpenRouter reference prices** controls both cached reference prices and background catalog refresh.
 - **Built-in fallback prices** controls estimates when neither custom nor enabled OpenRouter pricing matches.
 - **Custom prices override reported costs** (off by default) uses a matching `pricing.json` price instead of the runtime-reported cost, for example for local models that a runtime prices at a list-price fallback. Add `providers` to an entry to limit it to one provider. OpenRouter and built-in prices never replace a reported cost. The reported value stays in the ledger file, so turning the option off restores it.
@@ -99,7 +100,7 @@ Open the gear on the overview, the **Open TokenLedger Settings** command, or **S
 
 Settings apply without a plugin reload and are shared by clients of that host. By default, reported costs and `pricing.json` overrides retain priority. These preferences do not alter ledger retention or erase history.
 
-The other three switches default to on, and refresh frequency defaults to normal.
+The other four switches default to on, and refresh frequency defaults to normal.
 
 ## How turns are measured
 

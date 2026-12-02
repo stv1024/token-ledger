@@ -10,7 +10,9 @@ export class TimelinePublisher {
   private pending = new Set<Promise<void>>();
 
   publish(paseo: PaseoApi, record: TurnRecord): void {
-    if (!getPreferences().timelineSummaries) return;
+    const preferences = getPreferences();
+    if (!preferences.timelineSummaries) return;
+    if (!preferences.timelineUnavailableSummaries && record.quality === 'unavailable') return;
     if (this.queued.has(record.id)) return;
     this.queued.add(record.id);
     const work = (async () => {

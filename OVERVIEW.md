@@ -6,9 +6,10 @@ Token counts come from the provider. Claude terminal aggregates and observed Cod
 
 The pill distinguishes known session snapshots (`Session ≈4.12M tok`), unknown-scope snapshots, waiting for usage and no reported usage. Old timeline cards without scope metadata are labelled as legacy; their ledger inclusion is not guessed from the card.
 
-The plugin settings page on each host has five options:
+The plugin settings page on each host has six options:
 
 - **Timeline summaries** turns the usage summary after each new turn on or off. Existing summaries stay.
+- **Summaries without usage** keeps a summary after turns that report no usage or cost. It is on by default; turn it off to keep those rows out of the Timeline.
 - **OpenRouter reference prices** lets the plugin download the public model price list from `openrouter.ai` in the background and cache it for 24 hours. The request carries no tokens, prompts, or usage data. Turn it off to stop the download and stop using those prices.
 - **Built-in fallback prices** controls estimates when no custom or OpenRouter price matches a model.
 - **Custom prices override reported costs** uses your matching custom price instead of the cost the runtime reports. Use it for local or unbilled models. It is off by default.
