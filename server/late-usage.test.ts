@@ -179,3 +179,20 @@ test('antigravity usage is per turn, its input excludes cache reads, and extends
   // Records written before this release keep the scope stored with them.
   assert.equal(tokenScope({ provider: 'antigravity', tokenScope: 'unknown' }), 'unknown');
 });
+
+test('cursor prompt usage on turn_completed is the turn total', () => {
+  const state = createState();
+  state.provider = 'cursor';
+  streamTurn(state, stream({ type: 'turn_started', provider: 'cursor', turnId: 't1' }, 0));
+  const record = streamTurn(state, stream({
+    type: 'turn_completed', provider: 'cursor', turnId: 't1',
+    usage: { inputTokens: 12_000, cachedInputTokens: 9_000, outputTokens: 400 },
+  }, 5))!;
+  assert.equal(record.tokenScope, 'turn');
+  assert.equal(record.input, 12_000);
+  assert.equal(record.cached, 9_000);
+  assert.equal(record.output, 400);
+  assert.equal(record.source, 'turn_usage');
+  assert.equal(record.quality, 'exact');
+  assert.equal(state.draining, undefined);
+});
