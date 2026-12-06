@@ -158,7 +158,7 @@ function lookupOpenRouter(provider: string | null, model: string): ModelPricing 
     return matches.length === 1 ? matches[0] : null;
   };
   // A harness that reports bare model IDs gets its vendor namespace, and only after an exact miss.
-  const namespace = model.includes('/') ? null : modelNamespace(provider);
+  const namespace = model.includes('/') ? null : modelNamespace(provider, model);
   const price = find(model) ?? (namespace ? find(`${namespace}/${model}`) : null);
   if (!price) return null;
   return { input: price.prompt, cacheRead: price.cacheRead, cacheWrite: price.cacheWrite, output: price.completion };
