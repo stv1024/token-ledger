@@ -35,8 +35,8 @@ export default function contribute(client: PluginClientContext) {
     icon: "Coins",
     keywords: ["token", "usage", "cost", "ledger"],
     context: "agent",
-    onSelect({ openPanel, agent }) {
-      openPanel("ledger", placement.options(agent.id));
+    onSelect({ workspace, agent }) {
+      placement.open(client, workspace.id, agent.id);
     },
   });
   client.addCommandCenterItem({

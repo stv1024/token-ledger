@@ -76,9 +76,7 @@ export function contributePills(client: PluginClientContext, placement: PanelPla
       id: `ledger-pill-${agent.id}`, workspaceId, agentId: agent.id,
       button: {
         title: "Open TokenLedger Session Ledger", icon: UsageIcon, label: "…",
-        behavior: { kind: "action", onPress: () => client.openPanel("ledger", {
-          workspaceId, agentId: agent.id, ...placement.options(agent.id),
-        }) },
+        behavior: { kind: "action", onPress: () => placement.open(client, workspaceId, agent.id) },
       },
     });
     pills.set(agent.id, { workspaceId, handle });

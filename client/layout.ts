@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { PluginClientContext } from '@getpaseo/plugin/client';
 
 /** Pane width is independent of the host's mobile/desktop layout. */
 export function useDenseLayout(compact: boolean) {
@@ -21,9 +22,18 @@ export function createPanelPlacement() {
         if (!entries.size) layouts.delete(agentId);
       };
     },
-    options(agentId: string): { location?: 'explorer' } {
+    open(client: PluginClientContext, workspaceId: string, agentId: string): void {
       const entries = layouts.get(agentId);
-      return entries?.size && [...entries.values()].every((compact) => !compact) ? { location: 'explorer' } : {};
+      const explorer = !!entries?.size && [...entries.values()].every((compact) => !compact);
+      if ('workspaceLayout' in client && typeof client.workspaceLayout === 'function') {
+        client.workspaceLayout(workspaceId).open(
+          { panelId: 'ledger', params: { agentId } },
+          explorer ? { placement: { type: 'explorer' } } : undefined,
+        );
+      } else {
+        // Paseo 0.16 predates the workspace layout API.
+        client.openPanel('ledger', { workspaceId, agentId, ...(explorer ? { location: 'explorer' } : {}) });
+      }
     },
   };
 }

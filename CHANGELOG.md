@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.11.1
+
+- Open the session ledger from the composer pill and Command Center using the workspace layout API when available. Paseo 0.16 remains supported. See the [release notes](docs/releases/v0.11.1.md).
+
 ## v0.11.0 — plugin subscriptions, Paseo 0.16 minimum
 
 Requires Paseo **0.16.0 or newer**. Paseo 0.15 users should stay on v0.10.0. No ledger format changes; existing records, the tracker journal, stored preferences, and prices are kept. See the [release notes](docs/releases/v0.11.0.md).
