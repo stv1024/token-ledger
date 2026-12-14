@@ -6,8 +6,9 @@ const CLAUDE = /^(?:claude|anthropic)(?:$|[-/:])/i;
 const CODEX = /^codex(?:$|[-/:])/i;
 const OMP = /^omp(?:$|[-/:])/i;
 const ANTIGRAVITY = /^antigravity(?:$|[-/:])/i;
+const CURSOR = /^cursor(?:$|[-/:])/i;
 const known = (provider: string) => CLAUDE.test(provider) || CODEX.test(provider) || OMP.test(provider)
-  || ANTIGRAVITY.test(provider);
+  || ANTIGRAVITY.test(provider) || CURSOR.test(provider);
 
 // Custom providers declared with `extends` in the daemon config run their base harness.
 let bases = new Map<string, string>();
@@ -44,6 +45,9 @@ export function providerSemantics(provider: string | null): {
   if (OMP.test(harness)) return { tokens: 'session', cost: 'unknown' };
   // Paseo's ACP connection reports the usage of each prompt response; no cost.
   if (ANTIGRAVITY.test(harness)) return { tokens: 'turn', cost: 'unknown' };
+  // Cursor puts one prompt's usage on turn_completed. input_tokens already
+  // includes cache reads and writes. No runtime cost is reported.
+  if (CURSOR.test(harness)) return { tokens: 'turn', cost: 'unknown' };
   return { tokens: 'unknown', cost: 'unknown' };
 }
 
@@ -58,8 +62,17 @@ export function lateTurnUsage(provider: string | null): boolean {
 }
 
 /** OpenRouter namespace for the bare model IDs that a harness reports. */
-export function modelNamespace(provider: string | null): string | null {
-  return ANTIGRAVITY.test(harnessOf(provider) ?? '') ? 'google' : null;
+export function modelNamespace(provider: string | null, model?: string | null): string | null {
+  const harness = harnessOf(provider) ?? '';
+  if (ANTIGRAVITY.test(harness)) return 'google';
+  // Cursor reports the selected model id without a vendor prefix, and one agent
+  // can switch vendors. Only prefix ids whose vendor is unambiguous.
+  if (!CURSOR.test(harness) || !model || model.includes('/')) return null;
+  const id = model.trim().toLowerCase();
+  if (id.startsWith('grok')) return 'x-ai';
+  if (id.startsWith('gemini')) return 'google';
+  if (/^(?:gpt-|o\d|chatgpt-)/.test(id)) return 'openai';
+  return null;
 }
 
 export function tokenScope(record: { provider: string | null; harness?: string | null; tokenScope?: TokenScope }): TokenScope {
@@ -71,7 +84,7 @@ export function tokenScope(record: { provider: string | null; harness?: string |
 export function usageSemantics(provider: string | null): UsageSemantics | null {
   const harness = harnessOf(provider) ?? '';
   if (CLAUDE.test(harness) || OMP.test(harness) || ANTIGRAVITY.test(harness)) return { inputIncludesCached: false };
-  if (CODEX.test(harness)) return { inputIncludesCached: true };
+  if (CODEX.test(harness) || CURSOR.test(harness)) return { inputIncludesCached: true };
   return null;
 }
 
