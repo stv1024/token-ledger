@@ -141,7 +141,7 @@ function RecordRow({ record, theme, dense }: { record: TurnRow; theme: PluginThe
         ? "OR ref"
         : record.costSource === "builtin"
           ? "list"
-          : record.tokenScope !== 'turn' ? 'not turn' : `runtime ${fmtResidual(split?.otherUsd ?? null).trim()}`;
+          : record.cursorUsageMissing ? '' : record.tokenScope !== 'turn' ? 'not turn' : `runtime ${fmtResidual(split?.otherUsd ?? null).trim()}`;
   const seqWidth = dense ? 20 : 24;
   return (
     <View
@@ -177,7 +177,7 @@ function RecordRow({ record, theme, dense }: { record: TurnRow; theme: PluginThe
           }}
         >
           {fmtDuration(record.durationMs)}
-            {record.tokenScope !== 'turn' ? ` · ${record.tokenScope} snapshot` : record.usageGap ? ' · gap' : record.incompleteUsage ? ' · incomplete' : ''}
+            {record.cursorUsageMissing ? '' : record.tokenScope !== 'turn' ? ` · ${record.tokenScope} snapshot` : record.usageGap ? ' · gap' : record.incompleteUsage ? ' · incomplete' : ''}
         </Text>
       </View>
       {hasUsage ? (
@@ -215,7 +215,7 @@ function RecordRow({ record, theme, dense }: { record: TurnRow; theme: PluginThe
             textAlign: "right",
           }}
         >
-          usage unavailable
+          {record.cursorUsageMissing ? 'No usage reported by Cursor ACP' : 'usage unavailable'}
         </Text>
       )}
       <TurnCell

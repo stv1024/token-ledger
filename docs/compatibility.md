@@ -6,6 +6,14 @@ and remain the releases for Paseo 0.15 hosts. v0.8.5 allows `>=0.11.0` and
 remains the release for Paseo 0.11-0.14 hosts. v0.6.3 allows `>=0.9.1` and remains
 the release for Paseo 0.9.1-0.10.x hosts.
 
+## ACP accounting checks (2026-12-21)
+
+- Cursor CLI `2026.12.15-99da7c2` returned only `stopReason` on two completed prompts in one native ACP session. Paseo 0.22.1's `handlePromptResponse` can retain a prior value when the next response omits usage. A repeated or changed token count alone cannot establish the cache convention or a per-prompt total. See `server/cursor.test.ts` for the #19 sample, cancellation and missing usage.
+- Antigravity CLI 1.6.1 was tested via an adapter, without a native account. Compare two prompts with separate input and cache reads, then cancel a prompt before usage arrives and retry immediately. Paseo 0.22.1's plugin ACP connection forwards input, output and cache reads. Missing cache writes stay unknown.
+- In `server/late-usage.test.ts`, replay distinct responses in order, a repeated context update and a single ambiguous snapshot. Only the first sequence establishes two separate totals. A single unresolved value remains visible as an unknown-scope snapshot. This may undercount a fast retry. Snapshot arrival order cannot prove ownership if the host reorders replies.
+
+These checks cover ACP responses and local replay through the ledger. They do not verify a live desktop session with this branch or provider billing.
+
 ## Policy
 
 - **Minimum version:** 0.16.0, because the panel, pill, sidebar, and overview

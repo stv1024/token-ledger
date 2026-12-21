@@ -46,6 +46,10 @@ test('tracker persists the drained turn and prices bare antigravity model IDs in
     turn('turn_canceled', 'A', 1);
     turn('turn_started', 'B', 1);
     usage('B', { inputTokens: 1_000_000, cachedInputTokens: 2_000_000, outputTokens: 100_000 });
+    const pending = await tracker.handleSync({ agentId: 'a' }, { paseo });
+    assert.equal(pending.records.length, 0);
+    assert.equal(pending.inFlight?.input, null);
+    usage('B', { inputTokens: 200, cachedInputTokens: 300, outputTokens: 10 });
     const synced = await tracker.handleSync({ agentId: 'a' }, { paseo });
     assert.equal(synced.records.length, 1);
     const [a] = synced.records;
@@ -59,12 +63,11 @@ test('tracker persists the drained turn and prices bare antigravity model IDs in
     assert.equal(estimateUsageCost({ ...bare, provider: 'claude' }).effectiveCostUsd, null, 'other harnesses get no namespace');
     assert.equal(estimateUsageCost({ ...bare, provider: 'antigravity' }).effectiveCostUsd, 1);
     assert.equal(synced.inFlight?.turnId, 'B');
-    assert.equal(synced.inFlight?.input, null, 'the open turn has no usage of its own yet');
-    // B is canceled before its usage; stopping settles its pending drain at once.
+    assert.equal(synced.inFlight?.input, 200);
     turn('turn_canceled', 'B', 2);
     await tracker.stopTracker();
     const records = store.allRecords();
-    assert.deepEqual(records.map((record) => [record.turnId, record.status, record.input]), [['A', 'canceled', 1_000_000], ['B', 'canceled', null]]);
+    assert.deepEqual(records.map((record) => [record.turnId, record.status, record.input]), [['A', 'canceled', 1_000_000], ['B', 'canceled', 200]]);
   } finally {
     await tracker.stopTracker();
     if (oldHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = oldHome;

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Explain when Cursor ACP does not report usage. Keep unverified counts out of totals and estimates, including possible replays after cancellation.
+- Wait for distinct Antigravity usage snapshots after an interrupted prompt and immediate retry. Keep a single ambiguous observation out of totals.
+
 ## v0.11.1
 
 - Open the session ledger from the composer pill and Command Center using the workspace layout API when available. Paseo 0.16 remains supported. See the [release notes](docs/releases/v0.11.1.md).

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PaseoAgentStream } from '@getpaseo/client';
-import { AgentStateSchema, createState, endLifecycleTurn, noteUsage, reconcileUsage, settleDraining, startLifecycleTurn, streamTurn, takeSettled, type AgentState } from './turns.ts';
+import { AgentStateSchema, closeTurn, createState, endLifecycleTurn, noteUsage, reconcileUsage, settleDraining, startLifecycleTurn, streamTurn, takeSettled, type AgentState } from './turns.ts';
+import { enrichTurn } from './pricing.ts';
+import { summaryFromRows } from './read-model.ts';
 import { setProviderBases, tokenScope, usageSemantics, minPromptTokens } from '../shared/semantics.ts';
 
 // Issue #17: Paseo's ACP connection (antigravity) has no usage on turn outcomes. It publishes
@@ -29,16 +31,16 @@ test('issue #17: a canceled turn keeps its late usage; the next turn does not ge
   assert.equal(state.open?.turnId, 'B');
   // The canceled prompt answers after B started; the snapshot names B.
   assert.equal(snapshot(state, 'B', A), null);
+  assert.deepEqual(takeSettled(state), [], 'one value cannot identify the prompt');
+  snapshot(state, 'B', { ...A, ...ctx });
+  assert.equal(state.open?.observations.length, 0);
+  assert.deepEqual(takeSettled(state), [], 'a context update is not a new response');
+  snapshot(state, 'B', B);
   const [a] = takeSettled(state);
   assert.equal(a.turnId, 'A'); assert.equal(a.status, 'canceled'); assert.equal(a.endedAt, at(10));
   assert.equal(a.input, 418_098); assert.equal(a.cached, 819_552); assert.equal(a.output, 5_767);
   assert.equal(a.quality, 'exact'); assert.equal(a.source, 'turn_snapshot');
   assert.equal(state.draining, null);
-  // Context updates during B repeat A's usage; they are not B's.
-  snapshot(state, 'B', { ...A, ...ctx });
-  assert.equal(state.open?.observations.length, 0);
-  // B's own prompt response, then its cancel.
-  snapshot(state, 'B', B);
   const b = streamTurn(state, canceled('B', 20))!;
   assert.equal(b.turnId, 'B', 'B has its usage, so it settles at the outcome');
   assert.equal(b.input, 2_169); assert.equal(b.cached, 418_101); assert.equal(b.output, 1_304);
@@ -124,13 +126,79 @@ test('a draining turn survives a checkpoint', () => {
   streamTurn(state, started('A', 0));
   streamTurn(state, canceled('A', 10));
   streamTurn(state, started('B', 10));
+  snapshot(state, 'B', A);
   const restored = AgentStateSchema.parse(JSON.parse(JSON.stringify(state)));
   assert.equal(restored.draining?.turnId, 'A');
   assert.equal(restored.draining?.ending?.from, 'stream');
-  snapshot(restored, 'B', A);
+  snapshot(restored, 'B', B);
   const [a] = takeSettled(restored);
   assert.equal(a.id, state.draining!.key, 'the record keeps the turn key');
   assert.equal(a.input, 418_098);
+  assert.equal(streamTurn(restored, completed('B', 12))!.input, B.inputTokens);
+});
+
+test('cancel without usage and immediate retry: a lone snapshot cannot be charged to either prompt', () => {
+  const state = createState();
+  streamTurn(state, started('A', 0));
+  streamTurn(state, canceled('A', 1));
+  streamTurn(state, started('B', 1));
+  snapshot(state, 'B', B);
+  assert.equal(streamTurn(state, completed('B', 2)), null);
+  settleDraining('a', state);
+  const b = closeTurn('a', state, 'completed', null, at(7))!;
+  const [a] = takeSettled(state);
+  assert.equal(a.input, null);
+  assert.equal(a.quality, 'unavailable');
+  assert.equal(b.input, B.inputTokens);
+  assert.equal(b.tokenScope, 'unknown');
+  assert.equal(b.quality, 'partial');
+  assert.equal(b.source, 'ambiguous_snapshot');
+  const row = enrichTurn(b, 2);
+  assert.equal(row.effectiveCostUsd, null);
+  assert.equal(summaryFromRows([enrichTurn(a, 1), row]).input, null);
+  streamTurn(state, started('C', 3));
+  snapshot(state, 'C', B);
+  assert.equal(state.open?.observations.length, 0);
+});
+
+test('retry outcome before the last snapshot still allows two responses to settle in order', () => {
+  const state = createState();
+  streamTurn(state, started('A', 0));
+  streamTurn(state, canceled('A', 1));
+  streamTurn(state, started('B', 1));
+  snapshot(state, 'B', A);
+  assert.equal(streamTurn(state, completed('B', 2)), null);
+  const b = snapshot(state, null, B)!;
+  assert.equal(takeSettled(state)[0].input, A.inputTokens);
+  assert.equal(b.input, B.inputTokens);
+  assert.equal(b.tokenScope, 'turn');
+});
+
+test('a terminal value matching the pending snapshot belongs to the retry only', () => {
+  const state = createState();
+  streamTurn(state, started('A', 0));
+  streamTurn(state, canceled('A', 1));
+  streamTurn(state, started('B', 1));
+  snapshot(state, 'B', B);
+  const b = streamTurn(state, stream({ type: 'turn_completed', provider: P, turnId: 'B', usage: B }, 2))!;
+  assert.equal(takeSettled(state)[0].input, null);
+  assert.equal(b.input, B.inputTokens);
+  assert.equal(b.quality, 'exact');
+});
+
+test('a third turn never inherits the unresolved cancel and retry', () => {
+  const state = createState();
+  streamTurn(state, started('A', 0));
+  streamTurn(state, canceled('A', 1));
+  streamTurn(state, started('B', 1));
+  snapshot(state, 'B', B);
+  streamTurn(state, completed('B', 2));
+  const b = streamTurn(state, started('C', 3))!;
+  assert.equal(b.tokenScope, 'unknown');
+  assert.equal(takeSettled(state)[0].input, null);
+  assert.equal(state.draining, null);
+  snapshot(state, 'C', A);
+  assert.equal(streamTurn(state, completed('C', 4))!.input, A.inputTokens);
 });
 
 test('a session change or a delivery gap settles a draining turn without later usage', () => {

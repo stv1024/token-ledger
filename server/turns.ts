@@ -14,6 +14,8 @@ const openSchema = z.object({ key: z.string(), turnId: z.string().nullable(), st
   ending: z.object({ status: z.enum(['completed', 'failed', 'canceled', 'unknown']), endedAt: z.string(),
     from: z.enum(['stream', 'hook']) }).optional(),
   provider: z.string().nullable(), model: z.string().nullable(), sessionId: z.string().nullable(),
+  // A single snapshot on a retry may belong to the canceled prompt or to the retry.
+  pendingUsage: observationSchema.optional(),
   observations: z.array(observationSchema), lastUsage: contextSchema.nullable(),
 });
 type OpenTurn = z.infer<typeof openSchema>;
@@ -59,7 +61,12 @@ export function settleDraining(agentId: string, state: AgentState, observation: 
   const draining = state.draining;
   if (!draining) return;
   state.draining = null;
-  if (observation) draining.observations.push(observation);
+  if (observation) {
+    draining.observations.push(observation);
+    if (state.open?.pendingUsage && sameTokens(state.open.pendingUsage, observation)) {
+      delete state.open.pendingUsage;
+    }
+  }
   const open = state.open;
   const gapPending = state.usageGapPending;
   state.open = draining;
@@ -90,16 +97,26 @@ export function closeTurn(agentId: string, state: AgentState, status: TurnRecord
   if (!open) return null;
   // Interruption or a drain timeout cannot overrule an outcome already reported.
   if (open.ending) { status = open.ending.status; endedAt = open.ending.endedAt; }
+  // Never let the older canceled prompt reach through this retry into a third turn.
+  const final = tokenObservation(finalUsage);
+  if (open.pendingUsage && state.draining) {
+    settleDraining(agentId, state, final && !sameTokens(final, open.pendingUsage) ? open.pendingUsage : null);
+  }
   state.open = null;
   state.usageGapPending = false;
   state.lastClosedTurnId = open.turnId;
   state.lastClosedAt = endedAt;
-  const final = tokenObservation(finalUsage);
   if (final) state.lastObservation = state.lastObservation && sameTokens(state.lastObservation, final)
     ? mergeObservation(state.lastObservation, final) : final;
   const record = finalizeTurn({ agentId, turnId: open.turnId, provider: open.provider ?? state.provider,
     model: open.model ?? state.model, startedAt: open.startedAt, endedAt, status,
     observations: open.observations, finalUsage, prevSessionCostUsd: state.prevSessionCostUsd });
+  if (open.pendingUsage && !final && !open.observations.length) {
+    // Preserve the snapshot without charging either turn.
+    const { input, cached, output, cacheWrite } = open.pendingUsage;
+    Object.assign(record, { input, cached, output, cacheWrite, tokenScope: 'unknown',
+      quality: 'partial', source: 'ambiguous_snapshot', modelCalls: null });
+  }
   // Stable across replay/reload, even if settlement is retried at another time.
   record.id = open.key;
   record.sessionId = open.sessionId ?? state.sessionId;
@@ -158,24 +175,33 @@ export function noteUsage(state: AgentState, snapshot: AgentSnapshotLike): TurnR
   }
   // Usage follows the turn that the snapshot names, never the turn that happens to be open.
   if (state.draining && active?.turnId === state.draining.turnId) {
-    if (isNew) settleDraining(snapshot.id, state, observation);
+    if (isNew || (observation && state.open?.pendingUsage && sameTokens(state.open.pendingUsage, observation))) {
+      settleDraining(snapshot.id, state, observation);
+    }
     return interrupted;
   }
   if (active && state.open && active.turnId !== state.open.turnId) {
     // A newer turn proves that an ending turn has finished draining, except on a
     // late-usage harness, whose interrupted prompt reports its usage after that.
     if (!state.open.ending) return interrupted;
-    if (late(state) && !state.open.observations.length) drainOpenTurn(snapshot.id, state, new Date().toISOString());
+    if (late(state) && !state.open.observations.length && !state.open.pendingUsage) drainOpenTurn(snapshot.id, state, new Date().toISOString());
     else interrupted = closeTurn(snapshot.id, state, 'unknown', null, new Date().toISOString());
   }
   const closedReplay = active && active.turnId === state.lastClosedTurnId && active.turnId !== state.open?.turnId
     && (!active.startedAt || !state.lastClosedAt || Date.parse(active.startedAt) <= Date.parse(state.lastClosedAt));
   // Cumulative/unknown late observations remain visible as snapshots only.
   if (closedReplay) return interrupted;
-  // On a late-usage harness the open turn reports its own usage only at its end, so
-  // new usage before that belongs to the turn that is still draining.
-  if (state.draining && isNew && !state.open?.ending) {
-    settleDraining(snapshot.id, state, observation);
+  if (isNew && state.open?.pendingUsage) {
+    // Two distinct replies in order resolve the overlap (#17). A context
+    // update repeating the first value is not a second reply.
+    settleDraining(snapshot.id, state, state.open.pendingUsage);
+    delete state.open.pendingUsage;
+  } else if (state.draining && isNew && (!state.open?.ending || state.draining.ending?.status === 'canceled')) {
+    if (state.open && state.draining.ending?.status === 'canceled') {
+      state.open.pendingUsage = observation;
+    } else {
+      settleDraining(snapshot.id, state, observation);
+    }
     return interrupted;
   }
   if (active?.turnId === state.lastClosedTurnId) state.lastClosedTurnId = null;
@@ -250,7 +276,7 @@ export function startLifecycleTurn(agentId: string, state: AgentState, turnId: s
 }
 function interruptOpenTurn(agentId: string, state: AgentState, at: string): TurnRecord | null {
   // An interrupted prompt of a late-usage harness reports its usage after the next turn starts.
-  if (state.open && late(state) && !state.open.observations.length) {
+  if (state.open && late(state) && !state.open.observations.length && !state.open.pendingUsage) {
     drainOpenTurn(agentId, state, at);
     return null;
   }
@@ -290,13 +316,14 @@ export function streamTurn(state: AgentState, payload: PaseoAgentTimelineEvent):
       if (event.turnId && state.open?.turnId && event.turnId !== state.open.turnId) return null;
       if (!state.open) return null;
       if (state.open.ending?.from !== 'stream') state.open.ending = { status, endedAt: at, from: 'stream' };
+      const final = tokenObservation(usage);
       // OMP reports no terminal usage and publishes its final session snapshot
       // only after turn_completed, on the separate agent_update channel.
-      if (status === 'completed' && !tokenObservation(usage)
+      if (status === 'completed' && !final
           && tokenScope({ provider: state.open.provider ?? state.provider }) === 'session') return null;
-      // A late-usage harness publishes the usage of every outcome, also of a
-      // canceled prompt, on agent_update; it can arrive after this event.
-      if (!tokenObservation(usage) && late(state) && !state.open.observations.length) return null;
+      // Keep waiting for a distinct retry snapshot even if a canceled prompt
+      // already produced a candidate. Either response may omit usage.
+      if (!final && late(state) && !state.open.observations.length) return null;
       return closeTurn(payload.agentId, state, status, usage, at);
     }
     default: return null;

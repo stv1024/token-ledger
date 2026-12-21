@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { CostSource, TurnRecord, TurnRow } from "../shared/ledger.ts";
 import { canonicalModel, costBreakdownWithPricing, knownCost, modelPricing, partialCost, type CostBreakdown, type ModelPricing } from "../shared/pricing.ts";
-import { freshInput, minPromptTokens, modelNamespace, promptTokens, providerBasesRevision, tokenScope, usageSemantics } from "../shared/semantics.ts";
+import { isCursor, freshInput, minPromptTokens, modelNamespace, promptTokens, providerBasesRevision, tokenScope, usageSemantics } from "../shared/semantics.ts";
 import { getPreferences, preferencesRevision } from './preferences.ts';
 import { notifyLedgerFeed } from './feed.ts';
 
@@ -276,6 +276,8 @@ export function enrichTurn(record: TurnRecord, seq: number): TurnRow {
     : estimated.costBreakdown;
   return {
     ...record, input, seq, tokenScope: scope,
+    ...(record.quality === 'unavailable' && !record.usageGap && isCursor(harness)
+      ? { cursorUsageMissing: true } : {}),
     // Historical session/unknown rows counted snapshots, not model calls.
     modelCalls: scope === 'turn' ? record.modelCalls : null,
     promptTokens: promptTokens(harness, record),

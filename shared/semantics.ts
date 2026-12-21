@@ -6,8 +6,11 @@ const CLAUDE = /^(?:claude|anthropic)(?:$|[-/:])/i;
 const CODEX = /^codex(?:$|[-/:])/i;
 const OMP = /^omp(?:$|[-/:])/i;
 const ANTIGRAVITY = /^antigravity(?:$|[-/:])/i;
+// Cursor ACP may return only a stop reason. Neither a model ID nor a
+// repeated terminal value proves the token scope or cache convention.
+const CURSOR = /^cursor(?:$|[-/:])/i;
 const known = (provider: string) => CLAUDE.test(provider) || CODEX.test(provider) || OMP.test(provider)
-  || ANTIGRAVITY.test(provider);
+  || ANTIGRAVITY.test(provider) || CURSOR.test(provider);
 
 // Custom providers declared with `extends` in the daemon config run their base harness.
 let bases = new Map<string, string>();
@@ -55,6 +58,10 @@ export function providerSemantics(provider: string | null): {
  */
 export function lateTurnUsage(provider: string | null): boolean {
   return ANTIGRAVITY.test(harnessOf(provider) ?? '');
+}
+
+export function isCursor(provider: string | null): boolean {
+  return CURSOR.test(harnessOf(provider) ?? '');
 }
 
 /** OpenRouter namespace for the bare model IDs that a harness reports. */

@@ -48,7 +48,7 @@ export const TurnRecordSchema = z.object({
    */
   modelCalls: z.number().nullable(),
   quality: z.enum(["exact", "partial", "unavailable"]),
-  /** How the token totals were derived: turn_usage | turn_snapshot | summed_observations | last_observation | none */
+  /** How the token totals were derived: turn_usage | turn_snapshot | ambiguous_snapshot | summed_observations | last_observation | none */
   source: z.string(),
 });
 export type TurnRecord = z.infer<typeof TurnRecordSchema>;
@@ -67,6 +67,7 @@ export const CostBreakdownSchema = z.object({
 /** A record enriched at read time. The JSONL remains untouched and contains only upstream facts. */
 export const TurnRowSchema = TurnRecordSchema.extend({
   seq: z.number().int().positive(),
+  cursorUsageMissing: z.boolean().optional(),
   tokenScope: z.enum(['turn', 'session', 'unknown']),
   /** Null when the prompt denominator cannot be established. */
   promptTokens: z.number().nullable(),

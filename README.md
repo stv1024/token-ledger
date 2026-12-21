@@ -184,7 +184,8 @@ Built-in Claude rates were checked against [Anthropic's pricing table](https://p
 | Claude / claude-* variants | per-turn terminal aggregate; missing categories stay incomplete | runtime-reported when attributable; reference fallback |
 | Codex / codex-* variants | summed request observations (`partial`) | partial reference estimate with known prices |
 | OMP / omp-* variants | latest session/branch snapshot, excluded from turn totals | raw session cost displayed separately; no guessed turn cost |
-| Antigravity / antigravity-* variants | per-turn usage from the prompt response; no cache writes | reference estimate; bare Gemini IDs use the `google/` OpenRouter price |
+| Cursor / providers extending Cursor | Cursor CLI 2026.12.15-99da7c2 returned only a stop reason in two consecutive ACP prompts. Any observed counts remain unverified snapshots. | excluded from turn totals and price estimates |
+| Antigravity / antigravity-* variants | per-prompt usage with separate cache reads. Paseo may omit cache writes. A lone snapshot shared by a canceled prompt and its immediate retry has unknown scope. | reference estimate for attributable usage only. Bare Gemini IDs use the `google/` OpenRouter price |
 | Other providers (OpenCode, Pi, other ACP harnesses) | latest unknown-scope snapshot; no guessed aggregation | raw cost retained separately; no turn estimate |
 
 ## Development
