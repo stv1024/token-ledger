@@ -1,3 +1,4 @@
+import { AuthorFooter } from "./author.tsx";
 import { useSettings, type PluginSurfaceProps } from '@getpaseo/plugin/client';
 import { SettingsAction, SettingsCard, SettingsRow, SettingsSection, SettingsSelect, SettingsSwitch } from '@getpaseo/plugin/client/ui';
 import { Text, View } from 'react-native';
@@ -38,6 +39,7 @@ export function TokenLedgerSettings({ theme }: PluginSurfaceProps) {
       </SettingsSection>
       <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>Reported costs take priority, followed by custom prices and enabled reference sources. Reference prices may differ from gateway discounts or Fast Mode charges. Preferences apply to clients connected to this host.</Text>
       {settings.saveError ? <Text accessibilityRole="alert" style={{ color: theme.colors.statusDanger }}>{settings.saveError}</Text> : null}
+      <AuthorFooter colors={theme.colors} />
     </View>
   );
 }

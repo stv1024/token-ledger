@@ -26,3 +26,5 @@ Known limits:
 - Session snapshots cannot safely become per-turn deltas without branch epochs and final usage attribution; they are not included in date-range totals.
 - Offline observations and missing request identities cannot be reconstructed. Affected usage stays incomplete or unknown.
 - Runtime and reference prices can differ from actual contracts. No private gateway rate table or fixed exchange rate is built in.
+
+Built by Stephen Zhou · [Follow on X](https://x.com/stv1024) · [More Paseo plugins](https://paseo.sh/plugins/stv1024)
