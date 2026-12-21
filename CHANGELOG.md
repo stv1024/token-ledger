@@ -1,9 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.11.2
 
-- Explain when Cursor ACP does not report usage. Keep unverified counts out of totals and estimates, including possible replays after cancellation.
-- Wait for distinct Antigravity usage snapshots after an interrupted prompt and immediate retry. Keep a single ambiguous observation out of totals.
+- Explain missing Cursor ACP usage in the timeline and ledger. Unverified observations remain outside token totals and cost estimates.
+- Handle an interrupted Antigravity prompt followed by a quick retry. When a single snapshot could belong to either prompt, keep it visible but exclude it from totals. This can undercount a retry.
+- Add author links to Settings.
 
 ## v0.11.1
 
