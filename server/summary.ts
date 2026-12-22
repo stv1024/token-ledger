@@ -62,7 +62,8 @@ export class Contributions {
       row.promptTokens ?? row.minPromptTokens ?? NaN);
   }
 
-  addTo(summary: Summary, ordinal: number) {
+  /** Return this turn's known token sum while the normalized columns are hot. */
+  addTo(summary: Summary, ordinal: number): number | null {
     const i = ordinal * WIDTH;
     const v = this.values;
     const flags = v[i];
@@ -73,7 +74,7 @@ export class Contributions {
       summary.unmeasuredTurns++;
       summary.unpricedTurns++;
       summary.unknownPromptTurns!++;
-      return;
+      return null;
     }
     const input = v[i + 1], cached = v[i + 2], write = v[i + 3], output = v[i + 4];
     const cost = v[i + 5], effective = v[i + 6], denominator = v[i + 7];
@@ -86,10 +87,23 @@ export class Contributions {
         summary.promptCached = (summary.promptCached ?? 0) + cached;
       }
     } else summary.unknownPromptTurns!++;
-    if (!Number.isNaN(input)) summary.input = (summary.input ?? 0) + input;
-    if (!Number.isNaN(cached)) summary.cached = (summary.cached ?? 0) + cached;
-    if (!Number.isNaN(write)) summary.cacheWrite = (summary.cacheWrite ?? 0) + write;
-    if (!Number.isNaN(output)) summary.output = (summary.output ?? 0) + output;
+    let tokens: number | null = null;
+    if (!Number.isNaN(input)) {
+      summary.input = (summary.input ?? 0) + input;
+      tokens = input;
+    }
+    if (!Number.isNaN(cached)) {
+      summary.cached = (summary.cached ?? 0) + cached;
+      tokens = (tokens ?? 0) + cached;
+    }
+    if (!Number.isNaN(write)) {
+      summary.cacheWrite = (summary.cacheWrite ?? 0) + write;
+      tokens = (tokens ?? 0) + write;
+    }
+    if (!Number.isNaN(output)) {
+      summary.output = (summary.output ?? 0) + output;
+      tokens = (tokens ?? 0) + output;
+    }
     if (!Number.isNaN(cost)) summary.costUsd = (summary.costUsd ?? 0) + cost;
     if (Number.isNaN(effective)) summary.unpricedTurns++;
     else {
@@ -97,6 +111,7 @@ export class Contributions {
       if (flags & ESTIMATE) summary.estimatedTurns++;
       if (flags & PARTIAL) summary.partialCostTurns++;
     }
+    return tokens;
   }
 }
 

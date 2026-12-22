@@ -134,7 +134,7 @@ export function SessionLedger({ theme, agentId, compact, title, subtitle, initia
   const back = useRef<View>(null);
   useEffect(() => { back.current?.focus(); }, []);
   const c = theme.colors;
-  const scale = data ? turnScale(data.summary, data.rows) : 0;
+  const scale = data && turnScale(data);
   const keyboard = onBack ? { onKeyDown: (event: { key: string; stopPropagation(): void }) => {
     if (event.key === 'Escape') { event.stopPropagation(); onBack(); }
   } } : {};
@@ -173,7 +173,8 @@ export function SessionLedger({ theme, agentId, compact, title, subtitle, initia
         </View>
         {!!data.rows.length && <View style={{ gap: 6 }}>
           <Text style={{ fontSize: 12, color: c.foregroundMuted }}>
-            Newest saved first{scale ? ` · Token scale 0 – ${scale.toLocaleString('en-US')}` : ''}
+            Newest saved first{scale?.peak != null &&
+              ` · ${scale.loadedOnly ? 'Loaded peak' : 'Range peak'} ${scale.peak.toLocaleString('en-US')} tok`}
           </Text>
           {data.rows.map(({ rowKey, row }, index) => {
             const date = dayLabel(row.endedAt);
@@ -181,7 +182,7 @@ export function SessionLedger({ theme, agentId, compact, title, subtitle, initia
             return <View key={rowKey}>
               {group && <Text style={{ fontSize: 12, fontWeight: '500', color: c.foregroundMuted,
                 backgroundColor: c.surface1, padding: 9, borderRadius: 6 }}>{date}</Text>}
-              <Turn row={row} theme={theme} scale={scale} dense={dense} focus={index === focus} />
+              <Turn row={row} theme={theme} scale={scale?.peak ?? null} dense={dense} focus={index === focus} />
             </View>;
           })}
           {!!data.summary.partialCostTurns && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>* Partial estimate</Text>}

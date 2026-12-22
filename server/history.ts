@@ -91,8 +91,13 @@ export async function historySummary(input: HistorySummaryQuery): Promise<Histor
   if (cached) return cached;
   const { groups } = readModel([], query.agentId, snap.range, snap.end);
   const total = { ...EMPTY_SUMMARY };
-  for (const group of groups.values()) addSummary(total, group.summary);
-  const result = { ...snap.result, matchedRows: total.turns, summary: rounded(total) };
+  let maxTurnTokens: number | null = null;
+  for (const group of groups.values()) {
+    addSummary(total, group.summary);
+    const peak = group.committedMaxTurnTokens;
+    if (peak !== null && (maxTurnTokens === null || peak > maxTurnTokens)) maxTurnTokens = peak;
+  }
+  const result = { ...snap.result, matchedRows: total.turns, summary: rounded(total), maxTurnTokens };
   if (summaries.size >= 32) summaries.delete(summaries.keys().next().value!);
   summaries.set(result.snapshot, result);
   return result;

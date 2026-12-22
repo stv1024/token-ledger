@@ -1,4 +1,4 @@
-import type { AgentUsageRow, CostSource, HistoryPage, OverviewResult, Summary, TurnRow } from '../shared/ledger.ts';
+import type { AgentUsageRow, CostSource, HistoryPage, HistorySummary, OverviewResult, Summary, TurnRow } from '../shared/ledger.ts';
 import { usefulHitRate, type HitRate } from '../shared/pricing.ts';
 
 export const parts = [
@@ -18,18 +18,16 @@ export function knownTokens(values: Counts): number | null {
 
 export const PAGE_SIZE = 10;
 
-/** The first page fixes the axis. No later turn can exceed the sum of
- * all unseen counts, so additional pages never rescale existing bars. */
-export function turnScale(summary: Summary, rows: HistoryPage['rows']) {
-  let remaining = knownTokens(summary) ?? 0;
-  let largest = 0;
-  for (const { row } of rows.slice(0, PAGE_SIZE)) {
-    if (row.tokenScope !== 'turn') continue;
-    const count = knownTokens(row) ?? 0;
-    remaining -= count;
-    largest = Math.max(largest, count);
+/** A missing field identifies a legacy response. Its local scale may grow
+ * as more records load. Explicit null and zero are both authoritative. */
+export function turnScale({ maxTurnTokens, rows }: Pick<HistorySummary, 'maxTurnTokens'> & Pick<HistoryPage, 'rows'>) {
+  if (maxTurnTokens !== undefined) return { peak: maxTurnTokens, loadedOnly: false };
+  let peak: number | null = null;
+  for (const { row } of rows) {
+    const count = row.tokenScope === 'turn' ? knownTokens(row) : null;
+    if (count !== null && (peak === null || count > peak)) peak = count;
   }
-  return Math.max(remaining, largest);
+  return { peak, loadedOnly: true };
 }
 
 export function compact(count: number | null, lower = false): string {

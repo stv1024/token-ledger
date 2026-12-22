@@ -39,16 +39,37 @@ function page(snapshot = 'a', seq = 4, pricingRevision = 'price'): HistoryPage {
   };
 }
 
-test('the frozen scale fits a larger unseen turn and ignores session snapshots', () => {
+test('only legacy responses use the maximum among loaded turn-scoped rows', () => {
   const rows = Array.from({ length: PAGE_SIZE }, (_, i) => ({
     rowKey: String(i), row: { ...row(i + 1), input: 5, tokenScope: 'turn' as const },
   }));
-  const total = { ...summary(PAGE_SIZE + 1), input: PAGE_SIZE * 5 + 100 };
-  assert.equal(turnScale(total, rows), 100);
-  assert.equal(turnScale(total, [...rows, { rowKey: 'large', row: { ...row(20), tokenScope: 'turn', input: 100 } }]), 100);
-  assert.equal(turnScale({ ...total, input: 5 }, [
-    rows[0], { rowKey: 'excluded', row: { ...row(2), tokenScope: 'session', input: 500 } },
-  ]), 5);
+  const loaded: HistoryPage['rows'] = [...rows,
+    { rowKey: 'large', row: { ...row(20), tokenScope: 'turn', input: 100 } },
+    { rowKey: 'excluded', row: { ...row(2), tokenScope: 'session', input: 500 } },
+    { rowKey: 'unknown', row: { ...row(3), tokenScope: 'unknown', input: 800 } },
+  ];
+  assert.deepEqual(turnScale({ rows }), { peak: 5, loadedOnly: true });
+  assert.deepEqual(turnScale({ rows: loaded }), { peak: 100, loadedOnly: true });
+  assert.deepEqual(turnScale({ rows: [] }), { peak: null, loadedOnly: true });
+  for (const maxTurnTokens of [0, null, 300]) {
+    assert.deepEqual(turnScale({ rows, maxTurnTokens }), { peak: maxTurnTokens, loadedOnly: false });
+  }
+});
+
+test('a frozen range peak survives pagination and refresh replaces it with the new snapshot', async () => {
+  let version = 'a';
+  const history = createHistory(query, {
+    async page({ cursor }) { return page(version, cursor ? 2 : 4); },
+    async summary(input) { return { ...totals(input), maxTurnTokens: input.snapshot === 'a' ? 10_000 : 50_000 }; },
+  });
+  history.subscribe(() => {});
+  await history.ready('price');
+  assert.equal(turnScale(history.getSnapshot().data!).peak, 10_000);
+  await history.loadMore();
+  assert.equal(turnScale(history.getSnapshot().data!).peak, 10_000);
+  version = 'b';
+  await history.refresh();
+  assert.equal(turnScale(history.getSnapshot().data!).peak, 50_000);
 });
 function totals({ snapshot = 'a' }: HistorySummaryQuery, pricingRevision = 'price'): HistorySummary {
   return { snapshot, pricingRevision, coverage, matchedRows: 2, summary: summary(2) };
