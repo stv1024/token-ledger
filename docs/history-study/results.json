@@ -1,0 +1,211 @@
+{
+  "node": "v24.16.0",
+  "platform": "win32",
+  "bytes": 40108018,
+  "runs": [
+    {
+      "round": 1,
+      "mode": "memory",
+      "load": {
+        "buildMs": 440.563,
+        "heapDeltaMiB": 74.68,
+        "rssDeltaMiB": 179.91,
+        "headMs": [
+          0.0029,
+          0.0072
+        ],
+        "lastMs": [
+          0.0027,
+          0.0039
+        ],
+        "summaryMs": [
+          0.0009,
+          0.0014
+        ],
+        "appendBatchMs": 1.563,
+        "frozenCount": 247,
+        "freshCount": 279
+      },
+      "restart": {
+        "buildMs": 442.928,
+        "heapDeltaMiB": 74.85,
+        "rssDeltaMiB": 182.04,
+        "continuedCount": 197,
+        "checked": 100032
+      }
+    },
+    {
+      "round": 1,
+      "mode": "offset",
+      "load": {
+        "buildMs": 395.893,
+        "heapDeltaMiB": 13.14,
+        "rssDeltaMiB": 43.99,
+        "headMs": [
+          0.3165,
+          0.3523
+        ],
+        "lastMs": [
+          0.3059,
+          0.4236
+        ],
+        "summaryMs": [
+          0.0005,
+          0.0006
+        ],
+        "appendBatchMs": 2.029,
+        "frozenCount": 247,
+        "freshCount": 279
+      },
+      "restart": {
+        "buildMs": 402.849,
+        "heapDeltaMiB": 12.78,
+        "rssDeltaMiB": 41.36,
+        "continuedCount": 197,
+        "checked": 100032
+      }
+    },
+    {
+      "round": 2,
+      "mode": "offset",
+      "load": {
+        "buildMs": 425.088,
+        "heapDeltaMiB": 12.81,
+        "rssDeltaMiB": 39.44,
+        "headMs": [
+          0.3427,
+          0.3832
+        ],
+        "lastMs": [
+          0.3376,
+          0.4694
+        ],
+        "summaryMs": [
+          0.0005,
+          0.0007
+        ],
+        "appendBatchMs": 1.729,
+        "frozenCount": 247,
+        "freshCount": 279
+      },
+      "restart": {
+        "buildMs": 401.71,
+        "heapDeltaMiB": 12.78,
+        "rssDeltaMiB": 43.04,
+        "continuedCount": 197,
+        "checked": 100032
+      }
+    },
+    {
+      "round": 2,
+      "mode": "memory",
+      "load": {
+        "buildMs": 449.718,
+        "heapDeltaMiB": 74.93,
+        "rssDeltaMiB": 179.68,
+        "headMs": [
+          0.0036,
+          0.0101
+        ],
+        "lastMs": [
+          0.0033,
+          0.004
+        ],
+        "summaryMs": [
+          0.0005,
+          0.0006
+        ],
+        "appendBatchMs": 1.537,
+        "frozenCount": 247,
+        "freshCount": 279
+      },
+      "restart": {
+        "buildMs": 449.497,
+        "heapDeltaMiB": 74.86,
+        "rssDeltaMiB": 178.11,
+        "continuedCount": 197,
+        "checked": 100032
+      }
+    },
+    {
+      "round": 3,
+      "mode": "memory",
+      "load": {
+        "buildMs": 432.275,
+        "heapDeltaMiB": 74.62,
+        "rssDeltaMiB": 181.36,
+        "headMs": [
+          0.0038,
+          0.0083
+        ],
+        "lastMs": [
+          0.0032,
+          0.004
+        ],
+        "summaryMs": [
+          0.0005,
+          0.0008
+        ],
+        "appendBatchMs": 1.629,
+        "frozenCount": 247,
+        "freshCount": 279
+      },
+      "restart": {
+        "buildMs": 450.655,
+        "heapDeltaMiB": 74.63,
+        "rssDeltaMiB": 179.64,
+        "continuedCount": 197,
+        "checked": 100032
+      }
+    },
+    {
+      "round": 3,
+      "mode": "offset",
+      "load": {
+        "buildMs": 415.212,
+        "heapDeltaMiB": 12.81,
+        "rssDeltaMiB": 41.55,
+        "headMs": [
+          0.3319,
+          0.3857
+        ],
+        "lastMs": [
+          0.3317,
+          0.4426
+        ],
+        "summaryMs": [
+          0.0005,
+          0.0006
+        ],
+        "appendBatchMs": 1.832,
+        "frozenCount": 247,
+        "freshCount": 279
+      },
+      "restart": {
+        "buildMs": 413.745,
+        "heapDeltaMiB": 12.78,
+        "rssDeltaMiB": 41.41,
+        "continuedCount": 197,
+        "checked": 100032
+      }
+    }
+  ],
+  "loadStats": {
+    "valid": 100000,
+    "invalid": 0,
+    "repeatedIds": 0,
+    "undated": 0,
+    "gaps": 0,
+    "minEndedAtMs": 1767211560000,
+    "maxEndedAtMs": 1769225580000
+  },
+  "restartStats": {
+    "valid": 100032,
+    "invalid": 0,
+    "repeatedIds": 0,
+    "undated": 0,
+    "gaps": 0,
+    "minEndedAtMs": 1767211560000,
+    "maxEndedAtMs": 1769226240000
+  }
+}
