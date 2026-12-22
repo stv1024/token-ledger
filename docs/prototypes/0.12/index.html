@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; base-uri 'none'">
+  <title>TokenLedger · 0.12 prototype</title>
+  <link rel="stylesheet" href="ledger.css">
+  <script defer src="sample.js"></script>
+  <script defer src="ledger.js"></script>
+</head>
+<body>
+  <header>
+    <div class="shell">
+      <svg class="brand" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M3 7 12 2l9 5-9 5zM3 12l9 5 9-5M3 17l9 5 9-5"/>
+      </svg>
+      <strong>TokenLedger</strong>
+      <span class="sample">Sample data</span>
+      <button id="theme"></button>
+    </div>
+  </header>
+  <main class="shell">
+    <button id="back" hidden>All sessions</button>
+    <div class="top">
+      <div id="heading"></div>
+      <div id="range" role="group" aria-label="Time range">
+        <button data-days="1">Today</button>
+        <button data-days="7">7 days</button>
+        <button data-days="30">30 days</button>
+        <button data-days="0">All time</button>
+      </div>
+    </div>
+    <section id="summary" aria-label="Usage summary"></section>
+    <section id="sessions" aria-labelledby="session-title">
+      <div class="tools">
+        <h2 id="session-title">Sessions <span id="count"></span></h2>
+        <div class="search">
+          <input id="query" type="search" aria-label="Search sessions, workspaces or models" placeholder="Search sessions">
+        </div>
+        <div class="sorting">
+          <select id="sort" aria-label="Sort sessions by">
+            <option value="cost">Known cost</option>
+            <option value="tokens">Tokens</option>
+            <option value="recent">Activity</option>
+            <option value="turns">Turns</option>
+          </select>
+          <button id="direction"></button>
+        </div>
+      </div>
+      <div id="list"></div>
+    </section>
+    <section id="history" hidden aria-label="Turn history"></section>
+    <details id="preview">
+      <summary>0.13 preview · Trends &amp; rankings</summary>
+      <div class="charts">
+        <section>
+          <h3>Daily billable tokens</h3>
+          <div id="daily"></div>
+        </section>
+        <section>
+          <h3>Billable tokens by
+            <select id="group" aria-label="Rank by">
+              <option value="workspace">Workspace</option>
+              <option value="model">Model</option>
+              <option value="provider">Provider</option>
+              <option value="title">Session</option>
+            </select>
+          </h3>
+          <div id="ranks"></div>
+        </section>
+      </div>
+    </details>
+    <div id="status" class="sr" role="status"></div>
+  </main>
+</body>
+</html>
