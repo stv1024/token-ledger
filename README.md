@@ -4,6 +4,10 @@ Per-turn LLM token usage and cost for [Paseo](https://paseo.sh) agents — an ag
 
 一个为 Paseo 提供**按轮（agent turn）**统计 token 用量的插件：面板实时显示进行中一轮的状态，每轮结束后固化一条账目，历史保存在本机。
 
+**Released · 0.11.2** — Install instructions below refer to published builds. **0.12 is an unreleased candidate.** Read the [preview guide and rollback instructions](docs/preview-0.12/README.md) before testing.
+
+**正式版为 0.11.2，0.12 尚未发布。** 试用前请阅读[中文使用、升级与回退指南](docs/preview-0.12/README.md#中文)。下方旧版演示仅供参考。
+
 <p align="center">
   <a href="https://github.com/stv1024/token-ledger/releases/download/v0.6.0/token-ledger-promo.mp4">
     <img src="docs/promo-poster.jpg" alt="TokenLedger promo video (20 s) — click to play" width="720">
@@ -18,9 +22,11 @@ Per-turn LLM token usage and cost for [Paseo](https://paseo.sh) agents — an ag
 
 ## What it shows
 
+The video and the screenshots of the panel and overview show earlier versions. See the [candidate screenshots](docs/preview-0.12/README.md) for the new layout.
+
 **Per-agent panel** (workspace/explorer, bound to one session — the header names the agent and model it is tracking):
 
-- **Session summary** — known per-turn input / cache / output subtotals, cache hit rate, and runtime-reported or reference cost. Missing counts stay `–`; partial estimates and unknown-cost turns are counted explicitly. When a turn has no cache-write count, the hit rate is only an upper bound and shows `≤` (for example `≤97%`); a bound of 99.5% or more shows `?`. The label counts the turns it leaves out.
+- **Session summary** — known per-turn input / cache / output subtotals, cache hit rate, and runtime-reported or reference cost. Missing counts remain unknown; partial estimates and unknown-cost turns are counted explicitly. When a turn has no cache-write count, the hit rate is only an upper bound and shows `≤` (for example `≤97%`); a bound of 99.5% or more shows `?`. Open **Data coverage** in the candidate to check which turns contribute.
 - **Turn in progress** — elapsed time, observed token counts and cost when attributable to the turn, plus a context-window bar. Idle context usage remains visible.
 - **Turn history** — one row per finished turn with accounting scope and coverage. OMP session/branch totals and unverified-harness observations are snapshots, not turn usage, and are excluded from totals. A separate latest-snapshot card also reflects late idle updates.
 
@@ -32,19 +38,21 @@ Per-turn LLM token usage and cost for [Paseo](https://paseo.sh) agents — an ag
 
 **Sidebar** — a **TokenLedger** row in the sidebar footer shows today's cost (or tokens when no price is known), with an activity icon while a turn is running. "Today" starts at local midnight on the device that shows it.
 
-**Overview** (sidebar footer → TokenLedger, or the command center) — all sessions in one place: grand totals (with the cache hit rate), then per-agent rows grouped by workspace with live-turn indicator, last activity, cost/tokens, and turn count. Pick **Today**, **Last 7 days**, **Last 30 days**, or **All time**. The sidebar row opens it on Today; the command center opens All time. Switching ranges stays on the same screen. A range lists agents with turns that ended in it, plus agents with a turn in flight. Tapping a row jumps to that agent.
+**Overview in 0.11.2** (sidebar footer → TokenLedger, or the command center) — all sessions in one place: grand totals (with the cache hit rate), then per-agent rows grouped by workspace with live-turn indicator, last activity, cost/tokens, and turn count. Pick **Today**, **Last 7 days**, **Last 30 days**, or **All time**. The sidebar row opens it on Today; the command center opens All time. Switching ranges stays on the same screen. A range lists agents with turns that ended in it, plus agents with a turn in flight. Tapping a row jumps to that agent.
 
 <p align="center">
   <img src="images/screenshot-overview.png" alt="TokenLedger Today overview with synthetic data, excluded snapshots and a custom-price migration warning" width="720">
 </p>
 
+**0.12 candidate** — Search and sort sessions across workspaces. Select a session to open its saved ledger, then use **Open agent** when available. Load up to ten earlier records at a time. The range summary stays fixed while you page. Use **Refresh** to include newly saved records.
+
 **Timeline** — each newly finished turn gets one passive usage summary after its ledger record is saved. Older cards without scope metadata say **legacy scope metadata unavailable**; they do not claim exclusion from totals. The ledger remains authoritative. No polling or message replacement is involved.
 
 ## Compatibility
 
-TokenLedger requires **Paseo 0.16.0 or newer**, on both the daemon and the app, without an upper version limit. It uses plugin subscriptions (`defineSubscription` and `useSubscription`) that Paseo 0.16 added, the `addHook` lifecycle hooks from 0.15, and the agent panel and UI imports that replace APIs Paseo removes in April 2027. The verified host is **0.16.1**; allowing newer versions is not a claim that every future release has been tested. SDK development dependencies are pinned to 0.16.1, with CI checks against 0.16.0, the pin, and the latest published SDK. See the [compatibility policy and verification notes](docs/compatibility.md).
+TokenLedger requires **Paseo 0.16.0 or newer**, on both the daemon and the app, without an upper version limit. It uses plugin subscriptions (`defineSubscription` and `useSubscription`) that Paseo 0.16 added, the `addHook` lifecycle hooks from 0.15, and the agent panel and UI imports that replace APIs Paseo removes in April 2027. Past host checks include **0.16.1**. The 0.12 candidate was exercised on an isolated **0.22.1** daemon and web client. Other hosts may differ. SDK development dependencies are pinned to 0.16.1, with CI checks against 0.16.0, the pin, and the latest published SDK. See the [compatibility policy and verification notes](docs/compatibility.md).
 
-Paseo 0.11–0.14 users should stay on `v0.8.5`; Paseo 0.9.1–0.10.x users on `v0.6.3`; Paseo 0.8 users on `v0.5.1`; Paseo 0.7 users on `v0.3.1`. The current build copies existing `ledger.jsonl` records automatically and leaves the original file in place. See the [v0.6.0 release notes](docs/releases/v0.6.0.md) for the 0.9.1 migration details.
+Paseo 0.11–0.14 users should stay on `v0.8.5`; Paseo 0.9.1–0.10.x users on `v0.6.3`; Paseo 0.8 users on `v0.5.1`; Paseo 0.7 users on `v0.3.1`. The unreleased 0.12 candidate copies existing `ledger.jsonl` records automatically and leaves the original file in place. See the [v0.6.0 release notes](docs/releases/v0.6.0.md) for the 0.9.1 migration details.
 
 The v0.8.0 accounting fixes were also exercised on Paseo 0.11.2. After updating, reload/reopen the client so it uses the new nullable summary fields, scope metadata and pricing warnings. Existing JSONL records are reinterpreted on read, not rewritten. The screenshots above use synthetic data on an isolated host.
 
@@ -67,7 +75,7 @@ Or paste either source into **Settings → Plugins → Plugin source**.
 To install a tagged release from GitHub instead:
 
 ```bash
-paseo plugin add github:stv1024/token-ledger --ref v0.10.0
+paseo plugin add github:stv1024/token-ledger --ref v0.11.2
 ```
 
 Since Paseo 0.11, a bare `owner/name` source means the official plugin registry, which rejects `--ref`. Keep the `github:` prefix for Git installs. On Paseo 0.11–0.14, use `paseo plugin add github:stv1024/token-ledger --ref v0.8.5`. On Paseo 0.9.1–0.10.x, use `paseo plugin add stv1024/token-ledger --ref v0.6.3`.
@@ -121,7 +129,7 @@ For attributable turn costs, the order is runtime-reported cost, local override,
 
 Estimated costs are marked `≈`; missing components/rates or uncertain request coverage add `partial`. Summaries expose unknown-cost turns rather than presenting the known subtotal as a complete bill. Codex request observations are priced separately; legacy records without requests use the aggregate as an explicitly partial estimate. A tiered price cannot be selected when the complete prompt size is unknown. Per-request routed model identities are not exposed, so reference pricing uses the recorded selected model, not a claim of the actual billed model.
 
-Paseo 0.11.2 still omits cache-write counts from the public Claude, Codex and OMP usage paths. Missing counts remain unknown; setting a price cannot recover them. Cache hit rate is read tokens divided by the complete prompt size: Codex's inclusive input supplies that denominator, while Claude/OMP need input + read + write. When only the cache write is missing (Claude and OMP on current Paseo), input + read is the smallest possible prompt, so read / (input + read) is an upper bound. The panel shows it with `≤`, rounded up, never as the rate. Turns with a complete prompt still show the real rate. Other turns show `?`. The summary rate adds reads and prompts over the turns that have either; if any of them has only a lower-bound prompt, the summary value is an upper bound and shows `≤`. It shows `–` when no turn has either. A turn with little uncached input and an unknown write gives a bound near 100%, which says nothing, so a bound of 99.5% or more shows `?` in a turn and in the summary. Above 99%, bounds are rounded up to one decimal. Only the write count can make the rate exact. If input/cache counts are inconsistent, the plugin does not clamp them into a fabricated zero.
+Paseo 0.11.2 still omits cache-write counts from the public Claude, Codex and OMP usage paths. Missing counts remain unknown; setting a price cannot recover them. Cache hit rate is read tokens divided by the complete prompt size: Codex's inclusive input supplies that denominator, while Claude/OMP need input + read + write. When only the cache write is missing (Claude and OMP on current Paseo), input + read is the smallest possible prompt, so read / (input + read) is an upper bound. The panel shows it with `≤`, rounded up, never as the rate. Turns with a complete prompt still show the real rate. Other turns show `?`. The summary rate adds reads and prompts over the turns that have either; if any of them has only a lower-bound prompt, the summary value is an upper bound and shows `≤`. The candidate shows `?` when no turn has either. A turn with little uncached input and an unknown write gives a bound near 100%, which says nothing, so a bound of 99.5% or more shows `?` in a turn and in the summary. Above 99%, bounds are rounded up to one decimal. Only the write count can make the rate exact. If input/cache counts are inconsistent, the plugin does not clamp them into a fabricated zero.
 
 Provider-internal subagents are not ordinary Paseo catalog agents. The Codex adapter discards child usage notifications; OMP session stats already include some task-child usage. Neither just traversing the catalog nor blindly adding children fixes accounting. OMP's branch-view totals can decrease, and its final usage can arrive after completion or be superseded by the next turn. Without epochs and turn attribution the plugin does not invent per-turn deltas: cumulative history is shown as snapshots and late observations refresh the separate latest-snapshot card. These snapshots do not enter date-range totals. TokenLedger uses only public Paseo APIs, not provider logs or gateway billing endpoints. See the [upstream API requirements](docs/paseo-usage-api.md).
 
@@ -165,8 +173,9 @@ Built-in Claude rates were checked against [Anthropic's pricing table](https://p
 - Records only usage metadata: timestamps, agent ID, provider, model, token counts, cost, status, duration, quality. **Never** prompts, responses, tool arguments, file paths, or credentials.
 - `tracker-state.json` is a separate atomic checkpoint containing open-turn observations and pending ledger writes. Recovery compares the ID and parsed v1 payload before appending a pending record.
 - Timeline summaries are a view of newly settled turns, not the authoritative history: Paseo keeps plugin timeline entries in daemon memory. No old entries are backfilled on restart, because appending would place them at the end and change activity ordering.
-- The daemon stores v1 JSON Lines in `~/.paseo/plugins/token-ledger/history-v1/turns.jsonl` (respects `PASEO_HOME`). There is no automatic count limit. Allow disk space for the initial copy and future appends.
-- Earlier versions may already have trimmed history. Observed dates describe only the records still available. Back up the entire plugin data directory before a downgrade. If an old version changes `ledger.jsonl`, tracking will stop on upgrade until the two histories are reconciled. See [retention and rollback](docs/history-study/implementation.md).
+- **0.11.2** writes `ledger.jsonl` in the plugin data directory. After an append takes the ledger above 2,200 records, it keeps the newest 2,000.
+- **0.12 candidate** — The daemon stores v1 JSON Lines in `~/.paseo/plugins/token-ledger/history-v1/turns.jsonl` (respects `PASEO_HOME`). There is no automatic count limit. Allow disk space for the initial copy and future appends.
+- Earlier versions may already have trimmed history. Observed dates describe only the records still available. Back up the entire plugin data directory before upgrading or downgrading. If an old version changes `ledger.jsonl`, tracking will stop on upgrade until the two histories are reconciled. See [upgrade and rollback](docs/preview-0.12/README.md#upgrade-and-rollback).
 - When OpenRouter reference prices are enabled, the plugin reads the public model-price catalog and caches it for 24 hours. No usage data is sent. History does not sync between machines.
 
 ## Limitations

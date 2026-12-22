@@ -1,10 +1,25 @@
 # Paseo compatibility
 
 TokenLedger's manifest allows **Paseo >=0.16.0**, on both the daemon and the app.
-This policy applies from the next release. v0.9.0 and v0.10.0 allow `>=0.15.0`
+This policy applies from TokenLedger v0.11.0. v0.9.0 and v0.10.0 allow `>=0.15.0`
 and remain the releases for Paseo 0.15 hosts. v0.8.5 allows `>=0.11.0` and
 remains the release for Paseo 0.11-0.14 hosts. v0.6.3 allows `>=0.9.1` and remains
 the release for Paseo 0.9.1-0.10.x hosts.
+
+## TokenLedger 0.12 candidate checks (2026-12-22)
+
+The candidate is unreleased. See the [usage and rollback guide](preview-0.12/README.md). Checks used Windows, Node 24.16.0 and synthetic data in isolated homes.
+
+| Paseo SDK (plugin, client and protocol) | Typecheck | Tests including history study | Host exercise in this run |
+| --- | --- | --- | --- |
+| 0.16.0 | Passed | 153 passed | None |
+| 0.16.1 (pin) | Passed | 153 passed | None |
+| 0.22.1 | Passed | 153 passed | Isolated 0.22.1 daemon and bundled web client |
+
+- Run the [verification commands](history-study/implementation.md#performance-and-verification) in separate checkouts with each SDK triplet. The 100,000-row production fixture passed migration, restart, paging during appends and repricing with the pinned SDK.
+- Load the source without installed dependencies. In a seven-day view, page through 247 equal 10,000-token turns in 25 requests. The bars stayed full width. In a second session, a 40,000-token turn outside the first two pages kept 10,000-token bars at one quarter. Today and All time changed the peak to 10,000 and 200,000. Also checked light and dark layouts, 320 and 334 CSS pixels, and the first 20 of 1,000 records.
+- Store-only rollback probe with the v0.11.2 tag: import 2,200 rows, append one in the candidate, open the old store without writing and reopen the candidate successfully. Then append one in the old store. It retained 2,000 rows. The 2,201-row candidate file stayed byte-identical and the candidate rejected the changed legacy file.
+- The loaded-only scale, new-record indication, stalled writes and stale cursors have automated test coverage. No live provider billing, full host downgrade, physical mobile device or cross-version desktop session was exercised.
 
 ## ACP accounting checks (2026-12-21)
 
@@ -68,7 +83,7 @@ exclude beta builds.
 | 0.16.1 | Installed desktop/daemon, published SDK, typecheck against the 0.11.1 pin, 0.12.0, 0.14.0, and 0.16.1, 84 tests against the 0.11.1 pin and 0.16.1, plugin reload on the installed daemon, and old/new read-model and journal comparison on a copy of real data on 2026-11-18 | Supported by v0.8.4, which also fixes the client agent type for the 0.16 SDK |
 | 0.15.0 | Published SDK, typecheck and 92 tests on 2026-11-18 | Minimum for v0.9.0; no installed host tested |
 | 0.16.1 | `addHook` migration: typecheck and 92 tests against the 0.15.0 pin and 0.16.1, dependency-free compile probe on the installed daemon, real Claude (new and resumed agent) and Codex turns with all three hooks firing on 2026-11-18 | Supported by v0.9.0 |
-| 0.16.0 | Plugin subscriptions: published SDK, typecheck and 106 tests against 0.16.0 and the 0.16.1 pin | Minimum for the next release; no installed host tested |
+| 0.16.0 | Plugin subscriptions: published SDK, typecheck and 106 tests against 0.16.0 and the 0.16.1 pin | Minimum since v0.11.0. No installed 0.16.0 host tested |
 | 0.18.1 | Late-usage attribution and `antigravity` support (#17): typecheck and 103 tests in CI against the 0.15.0 pin, 0.16.1, and latest, dependency-free compile probe on the installed daemon, ACP usage path read from the daemon and plugin SDK source on 2026-11-30; no real `antigravity` turn | Loads with v0.10.0 |
 
 The 0.11.1 investigation found:
@@ -185,8 +200,8 @@ The 0.15.x and 0.16.x review found:
   typecheck failed on 0.16. v0.8.4 derives it from the agent update stream,
   which has the same type on 0.11 through 0.16.
 - 0.16 adds plugin subscriptions (`defineSubscription` on the server,
-  `useSubscription` and `client.subscribe` on the client). The next release
-  pushes ledger changes over them and raises the minimum to 0.16. v0.8.4
+  `useSubscription` and `client.subscribe` on the client). TokenLedger v0.11.0
+  started pushing ledger changes over them and raised the minimum to 0.16. v0.8.4
   instead removed the cause of the slow requests (they waited for disk writes)
   and the most frequent refreshes.
 - Deprecations with removal dates: `/client/react-native` after 2027-04-20 (its
