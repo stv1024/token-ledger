@@ -16,6 +16,7 @@ test('reads include closed turns that are not on disk yet, without counting them
     const record = finalizeTurn({ agentId: 'a', turnId: 't', provider: 'claude', model: 'claude-sonnet-4-5',
       startedAt: null, endedAt: '2026-11-18T00:00:00Z', status: 'completed', observations: [], prevSessionCostUsd: null,
       finalUsage: { inputTokens: 10, cachedInputTokens: 0, outputTokens: 5, totalCostUsd: 1 } });
+    await store.loadStore();
     assert.equal(readModel().groups.get('a'), undefined);
     const staged = readModel([record]);
     assert.equal(staged.groups.get('a')?.summary.turns, 1);
@@ -23,6 +24,7 @@ test('reads include closed turns that are not on disk yet, without counting them
     const stored = readModel([record]);
     assert.equal(stored.groups.get('a')?.summary.turns, 1);
     assert.notEqual(stored.revision, staged.revision);
+    await store.loadStore();
     assert.equal(readModel().revision, stored.revision);
   } finally {
     if (previousHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previousHome;

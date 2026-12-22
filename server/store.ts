@@ -1,92 +1,116 @@
-import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import { join } from "node:path";
-import { TurnRecordSchema, type TurnRecord } from "../shared/ledger.ts";
+import { open, stat } from 'node:fs/promises';
+import { TurnRecordSchema, type TurnRecord } from '../shared/ledger.ts';
+import { HistoryIndex, Totals, writeKey, type Position } from './history-index.ts';
+import { dataFilePath, openGeneration, readPositions, scan } from './history-file.ts';
+import { interpretation } from './pricing.ts';
+import { notifyLedgerFeed } from './feed.ts';
 
-const DATA_DIR = join(process.env.PASEO_HOME ?? join(homedir(), ".paseo"), "plugins", "token-ledger");
-const DATA_FILE = join(DATA_DIR, "ledger.jsonl");
-const MAX_RECORDS = 2000;
-const TRIM_THRESHOLD = 2200;
-
-let records: TurnRecord[] = [];
-let loadPromise: Promise<void> | null = null;
-let writeQueue: Promise<void> = Promise.resolve();
-const ids = new Set<string>();
-const bootId = crypto.randomUUID();
-let revision = 0;
-export const storeRevision = () => `${bootId}:${revision}`;
-
-export function dataFilePath(): string {
-  return DATA_FILE;
+export { dataFilePath };
+let current: HistoryIndex | undefined;
+let loading: Promise<void> | undefined;
+let rebuilding: Promise<void> | undefined;
+let writes = Promise.resolve();
+let uncertain = false;
+export function historyIndex() {
+  if (!current) throw new Error('History is not initialized');
+  return current;
 }
+export function lastRecordForAgent(id: string) { return current?.agents.get(id)?.last ?? null; }
 
 export function loadStore(): Promise<void> {
-  loadPromise ??= (async () => {
-    let text: string;
-    try {
-      text = await readFile(DATA_FILE, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
-      throw error;
-    }
-    for (const line of text.split("\n")) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        const record = TurnRecordSchema.parse(JSON.parse(trimmed));
-        records.push(record);
-        ids.add(record.id);
-      } catch {
-        // skip corrupt lines rather than losing the whole ledger
+  loading ??= openGeneration(async (path, meta) => {
+    const index = new HistoryIndex(meta);
+    index.end = (await stat(path)).size;
+    index.needsLF = await scan(path, 0, index.end, (row, offset, length) => index.add(row, offset, length));
+    return index;
+  }).then(index => { current = index; }).catch(error => { loading = undefined; throw error; });
+  return loading;
+}
+
+/** Build into a separate set of totals. Catch up concurrent appends before swapping. */
+export async function prepareTotals(): Promise<void> {
+  await loadStore();
+  const index = historyIndex();
+  while (index.totals.revision !== interpretation()) {
+    rebuilding ??= (async () => {
+      const next = new Totals();
+      let from = 0;
+      while (from < index.end) {
+        const end = index.end;
+        await scan(dataFilePath(), from, end, record => { if (record) next.add(record); });
+        from = end;
+        if (next.revision !== interpretation()) return;
       }
-    }
-  })().catch((error) => { loadPromise = null; throw error; });
-  return loadPromise;
-}
-
-export function appendRecord(record: TurnRecord): Promise<void> {
-  const write = writeQueue.then(async () => {
-    await loadStore();
-    if (ids.has(record.id)) return;
-    await mkdir(DATA_DIR, { recursive: true });
-    await appendFile(DATA_FILE, `${JSON.stringify(record)}\n`, "utf8");
-    records.push(record);
-    ids.add(record.id);
-    revision++;
-    if (records.length > TRIM_THRESHOLD) {
-      const retained = records.slice(-MAX_RECORDS);
-      const tmp = `${DATA_FILE}.tmp`;
-      await writeFile(tmp, `${retained.map((r) => JSON.stringify(r)).join("\n")}\n`, "utf8");
-      await rename(tmp, DATA_FILE);
-      records = retained;
-    }
-  });
-  // Keep the queue usable after a failed write; the caller still sees failure.
-  writeQueue = write.catch(() => undefined);
-  return write;
-}
-
-export function flushStore(): Promise<void> { return writeQueue; }
-
-export function hasRecord(id: string): boolean { return ids.has(id); }
-
-/** Newest first. */
-export function recordsForAgent(agentId: string, limit: number): TurnRecord[] {
-  const matching: TurnRecord[] = [];
-  for (let i = records.length - 1; i >= 0 && matching.length < limit; i--) {
-    if (records[i].agentId === agentId) matching.push(records[i]);
+      index.totals = next;
+      notifyLedgerFeed();
+    })().finally(() => { rebuilding = undefined; });
+    await rebuilding;
   }
-  return matching;
 }
 
-export function lastRecordForAgent(agentId: string): TurnRecord | null {
-  for (let i = records.length - 1; i >= 0; i--) {
-    if (records[i].agentId === agentId) return records[i];
+export async function indexedRecords(positions: Position[], live = false) {
+  const index = historyIndex();
+  const rows = positions.map(p => live ? index.recent(p.offset) : undefined);
+  const missing = positions.filter((_, i) => !rows[i]);
+  const disk = await readPositions(missing);
+  let i = 0;
+  return positions.map((p, j) => {
+    if (rows[j]) return rows[j];
+    const row = disk[i++];
+    if (writeKey(row) !== p.key) throw new Error('Indexed history changed');
+    return row;
+  });
+}
+
+export async function recordedTurn(agentId: string, turn: { key: string; startedAt: string; turnId: string | null }) {
+  const candidates = historyIndex().candidates(turn.key);
+  for (const record of await indexedRecords(candidates, true)) {
+    if (record.agentId === agentId && record.startedAt === turn.startedAt && record.turnId === turn.turnId) return record;
   }
   return null;
 }
 
-export function allRecords(): readonly TurnRecord[] {
-  return records;
+async function recoverTail(index: HistoryIndex, size: number) {
+  const extra: [TurnRecord | null, number, number][] = [];
+  const needsLF = await scan(dataFilePath(), index.end, size, (...args) => extra.push(args));
+  for (const args of extra) index.add(...args);
+  index.end = size;
+  index.needsLF = needsLF;
+  uncertain = false;
 }
 
+async function append(record: TurnRecord) {
+  await loadStore();
+  const index = historyIndex();
+  const parsed = TurnRecordSchema.parse(record);
+  if (!uncertain && index.has(parsed)) return;
+  // Never create a missing referenced file. A failed write may have committed a
+  // whole line, a prefix, or nothing. Inspect only that tail before retrying.
+  const handle = await open(dataFilePath(), 'r+');
+  try {
+    const { size } = await handle.stat();
+    if (size < index.end || (!uncertain && size !== index.end)) throw new Error('Unexpected history size');
+    if (size > index.end) await recoverTail(index, size);
+    uncertain = false;
+    if (index.has(parsed)) return;
+    const prefix = index.needsLF ? '\n' : '';
+    const bytes = Buffer.from(prefix + JSON.stringify(record) + '\n');
+    uncertain = true;
+    for (let n = 0; n < bytes.length;) {
+      const { bytesWritten } = await handle.write(bytes, n, bytes.length - n, size + n);
+      if (!bytesWritten) throw new Error('Short history append');
+      n += bytesWritten;
+    }
+    index.add(parsed, size + prefix.length, bytes.length - prefix.length - 1);
+    index.end += bytes.length;
+    index.needsLF = false;
+    uncertain = false;
+  } finally { await handle.close(); }
+}
+
+export function appendRecord(record: TurnRecord): Promise<void> {
+  const write = writes.then(() => append(record));
+  writes = write.catch(() => undefined);
+  return write;
+}
+export function flushStore() { return writes; }

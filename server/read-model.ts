@@ -1,115 +1,75 @@
-import type { Summary, TurnRecord, TurnRow } from '../shared/ledger.ts';
-import { allRecords, hasRecord, storeRevision } from './store.ts';
-import { enrichTurn, pricingRevision } from './pricing.ts';
-export const EMPTY_SUMMARY: Summary = {
-  turns: 0,
-  input: null,
-  cached: null,
-  output: null,
-  costUsd: null,
-  effectiveCostUsd: null,
-  estimatedTurns: 0,
-  unpricedTurns: 0,
-  unmeasuredTurns: 0,
-  incompleteTurns: 0,
-  partialCostTurns: 0,
-  pricingWarningTurns: 0,
-  promptTokens: null,
-  promptCached: null,
-  promptFloorTokens: null,
-  promptFloorCached: null,
-  unknownPromptTurns: 0,
-};
+import type { HistoryCoverage, TurnRecord, TurnRow } from '../shared/ledger.ts';
+import { historyIndex, indexedRecords } from './store.ts';
+import { emptyStats, lowerBound, matches, writeKey, type Range } from './history-index.ts';
+import { enrichTurn } from './pricing.ts';
+import { addRow, EMPTY_SUMMARY, rounded } from './summary.ts';
 
-/** Adds one summary into another; the hit-rate fields stay paired. */
-export function addSummary(totals: Summary, summary: Summary): void {
-  totals.turns += summary.turns;
-  if (summary.input !== null) totals.input = (totals.input ?? 0) + summary.input;
-  if (summary.cached !== null) totals.cached = (totals.cached ?? 0) + summary.cached;
-  if (summary.cacheWrite != null) totals.cacheWrite = (totals.cacheWrite ?? 0) + summary.cacheWrite;
-  if (summary.output !== null) totals.output = (totals.output ?? 0) + summary.output;
-  if (summary.costUsd !== null) totals.costUsd = (totals.costUsd ?? 0) + summary.costUsd;
-  if (summary.effectiveCostUsd !== null) totals.effectiveCostUsd = (totals.effectiveCostUsd ?? 0) + summary.effectiveCostUsd;
-  if (summary.promptTokens != null && summary.promptCached != null) {
-    totals.promptTokens = (totals.promptTokens ?? 0) + summary.promptTokens;
-    totals.promptCached = (totals.promptCached ?? 0) + summary.promptCached;
+export { addSummary, summaryFromRows, EMPTY_SUMMARY } from './summary.ts';
+
+export function coverage(end: number, agentId?: string): HistoryCoverage {
+  const index = historyIndex();
+  const result = emptyStats();
+  const selected = agentId === undefined ? index.agents.values() : [index.agents.get(agentId)];
+  for (const agent of selected) {
+    if (!agent) continue;
+    const stats = agent.coverage(end === index.end ? agent.positions.length : agent.count(end));
+    result.validRows += stats.validRows;
+    result.undatedRows += stats.undatedRows;
+    result.usageGapRows += stats.usageGapRows;
+    result.min = Math.min(result.min, stats.min);
+    result.max = Math.max(result.max, stats.max);
   }
-  if (summary.promptFloorTokens != null && summary.promptFloorCached != null) {
-    totals.promptFloorTokens = (totals.promptFloorTokens ?? 0) + summary.promptFloorTokens;
-    totals.promptFloorCached = (totals.promptFloorCached ?? 0) + summary.promptFloorCached;
-  }
-  totals.estimatedTurns += summary.estimatedTurns;
-  totals.unpricedTurns += summary.unpricedTurns;
-  totals.unmeasuredTurns += summary.unmeasuredTurns;
-  totals.incompleteTurns += summary.incompleteTurns;
-  totals.partialCostTurns += summary.partialCostTurns;
-  totals.pricingWarningTurns += summary.pricingWarningTurns;
-  totals.unknownPromptTurns = (totals.unknownPromptTurns ?? 0) + (summary.unknownPromptTurns ?? 0);
+  const { min, max, ...counts } = result;
+  return {
+    ...counts,
+    minEndedAt: Number.isFinite(min) ? new Date(min).toISOString() : null,
+    maxEndedAt: Number.isFinite(max) ? new Date(max).toISOString() : null,
+    invalidLinesGlobal: lowerBound(index.invalid, end, x => x),
+    repeatedIdsGlobal: lowerBound(index.repeated, end, x => x),
+    priorHistory: index.meta.legacy === null ? 'new' : 'unknown',
+    lastTrim: null,
+  };
 }
 
-/** Sums enriched rows, so a caller can summarize any subset of the read model. */
-export function summaryFromRows(rows: readonly TurnRow[]): Summary {
-  const summary: Summary = { ...EMPTY_SUMMARY };
-  for (const row of rows) {
-    summary.turns += 1;
-    if (row.incompleteUsage) summary.incompleteTurns += 1;
-    if (row.pricingWarning) summary.pricingWarningTurns += 1;
-    if (row.tokenScope !== 'turn') {
-      summary.unmeasuredTurns += 1;
-      summary.unpricedTurns += 1;
-      summary.unknownPromptTurns! += 1;
-      continue;
-    }
-    // A missing cache write is unknown, not zero: such turns only give a prompt floor, kept apart.
-    const floor = row.minPromptTokens ?? null;
-    if (row.promptTokens !== null && row.promptTokens > 0 && row.cached !== null && row.cached <= row.promptTokens) {
-      summary.promptTokens = (summary.promptTokens ?? 0) + row.promptTokens;
-      summary.promptCached = (summary.promptCached ?? 0) + row.cached;
-    } else if (row.promptTokens === null && floor !== null && floor > 0 && row.cached !== null && row.cached <= floor) {
-      summary.promptFloorTokens = (summary.promptFloorTokens ?? 0) + floor;
-      summary.promptFloorCached = (summary.promptFloorCached ?? 0) + row.cached;
-    } else {
-      summary.unknownPromptTurns! += 1;
-    }
-    if (row.input !== null) summary.input = (summary.input ?? 0) + row.input;
-    if (row.cached !== null) summary.cached = (summary.cached ?? 0) + row.cached;
-    if (row.cacheWrite != null) summary.cacheWrite = (summary.cacheWrite ?? 0) + row.cacheWrite;
-    if (row.output !== null) summary.output = (summary.output ?? 0) + row.output;
-    if (row.costUsd !== null) summary.costUsd = (summary.costUsd ?? 0) + row.costUsd;
-    if (row.effectiveCostUsd !== null) {
-      summary.effectiveCostUsd = (summary.effectiveCostUsd ?? 0) + row.effectiveCostUsd;
-      if (row.costSource !== "reported") summary.estimatedTurns += 1;
-      if (row.partialCost) summary.partialCostTurns += 1;
-    } else {
-      summary.unpricedTurns += 1;
-    }
+/** Snapshot the pending overlay and totals in one synchronous step. */
+export function readModel(pending: Iterable<TurnRecord> = [], agentId?: string, range: Range = {}, end = historyIndex().end) {
+  const index = historyIndex();
+  const staged = new Map<string, TurnRow[]>();
+  const keys = new Set<string>();
+  for (const record of pending) {
+    if (agentId !== undefined && agentId !== record.agentId) continue;
+    const key = writeKey(record);
+    if (keys.has(key) || index.has(record, key)) continue;
+    keys.add(key);
+    const rows = staged.get(record.agentId) ?? [];
+    rows.push(enrichTurn(record, (index.agents.get(record.agentId)?.positions.length ?? 0) + rows.length + 1));
+    staged.set(record.agentId, rows);
   }
-  if (summary.costUsd !== null) summary.costUsd = Number(summary.costUsd.toFixed(6));
-  if (summary.effectiveCostUsd !== null) summary.effectiveCostUsd = Number(summary.effectiveCostUsd.toFixed(6));
-  return summary;
+  const ids = agentId === undefined ? new Set([...index.agents.keys(), ...staged.keys()]) : [agentId];
+  const groups = new Map<string, { summary: typeof EMPTY_SUMMARY; lastEndedAt: string | null }>();
+  for (const id of ids) {
+    const agent = index.agents.get(id);
+    const count = agent ? (end === index.end ? agent.positions.length : agent.count(end)) : 0;
+    const rows = staged.get(id) ?? [];
+    if (!count && !rows.length) continue;
+    const summary = agent ? index.totals.agents.get(id)!.sum(agent, count, range) : { ...EMPTY_SUMMARY };
+    for (const row of rows) if (matches(Date.parse(row.endedAt), range)) addRow(summary, row);
+    groups.set(id, { summary: rounded(summary), lastEndedAt: rows.at(-1)?.endedAt ?? agent?.last.endedAt ?? null });
+  }
+  const committed = agentId === undefined ? end : index.agents.get(agentId)?.positions.length ?? 0;
+  const revision = [index.meta.generation, index.totals.revision, committed, ...keys].join(':');
+  return { revision, groups, pendingRows: keys.size, staged };
 }
 
-
-let revision = '';
-let groups = new Map<string, {summary: Summary; rows: TurnRow[]; lastEndedAt: string | null}>();
-/**
- * `pending` holds closed turns that are not appended yet, so a read does not
- * wait for disk. A record already in the store is not counted twice.
- */
-export function readModel(pending: Iterable<TurnRecord> = []) {
-  const staged = [...pending].filter((record) => !hasRecord(record.id));
-  const current = storeRevision() + ':' + pricingRevision() + (staged.length ? ':' + staged.map((record) => record.id).join(',') : '');
-  if (current !== revision) {
-    const raw = new Map<string, TurnRecord[]>();
-    for (const record of [...allRecords(), ...staged]) {
-      const group = raw.get(record.agentId) ?? [];
-      group.push(record); raw.set(record.agentId, group);
-    }
-    groups = new Map([...raw].map(([id, records]) => {
-      const rows = records.map((r, i) => enrichTurn(r, i + 1));
-      return [id, { summary: summaryFromRows(rows), rows: rows.reverse(), lastEndedAt: records.at(-1)?.endedAt ?? null }];
-    }));
-    revision = current;
+/** Only a cold live head needs positional reads. Feed ticks with equal revisions skip this entirely. */
+export async function liveRows(agentId: string, limit: number, staged: TurnRow[] = []) {
+  const rows = staged.slice(-limit).reverse();
+  const positions = historyIndex().agents.get(agentId)?.positions ?? [];
+  const length = positions.length;
+  if (rows.length < limit) {
+    const head = positions.slice(rows.length - limit).reverse();
+    const records = await indexedRecords(head, true);
+    rows.push(...records.map((record, i) => enrichTurn(record, length - i)));
   }
-  return { revision, groups };
+  return rows;
 }

@@ -3,19 +3,20 @@ import { dirname, join } from "node:path";
 import { z } from "zod";
 import { TurnRecordSchema, type TurnRecord } from "../shared/ledger.ts";
 import { AgentStateSchema, type AgentState } from "./turns.ts";
-import { dataFilePath } from "./store.ts";
+import { dataDir } from "./history-file.ts";
 
 const states = z.array(z.tuple([z.string(), AgentStateSchema]));
-const schema = z.object({ v: z.literal(1), states, pending: z.array(TurnRecordSchema) });
+const watermark = z.object({ generation: z.uuid(), end: z.number().int().nonnegative() });
+const schema = z.object({ v: z.literal(1), states, pending: z.array(TurnRecordSchema), history: watermark.optional() });
 // `gen` was added in v0.8.4; older snapshots have no log and read as generation 0.
 const retiredSchema = z.object({ v: z.literal(1), gen: z.number().int().nonnegative().optional(), states });
 const logEntry = z.object({ g: z.number().int().nonnegative(), id: z.string(), s: AgentStateSchema });
-const file = join(dirname(dataFilePath()), "tracker-state.json");
+const file = join(dataDir, "tracker-state.json");
 // Retired agents change only when they retire, so they stay out of the frequent
 // checkpoint. Their full state keeps cost baselines exact. A retirement appends
 // one line to the log; the snapshot is rewritten only to compact the log.
-const retiredFile = join(dirname(dataFilePath()), "tracker-retired.json");
-const retiredLog = join(dirname(dataFilePath()), "tracker-retired.jsonl");
+const retiredFile = join(dataDir, "tracker-retired.json");
+const retiredLog = join(dataDir, "tracker-retired.jsonl");
 const MIN_COMPACT_LINES = 256;
 let writes: Promise<void> = Promise.resolve();
 // Lines with this generation are newer than the snapshot.
@@ -35,7 +36,7 @@ async function readJson<T>(path: string, parse: (value: unknown) => T, empty: T)
   const text = await readText(path);
   return text === null ? empty : parse(JSON.parse(text));
 }
-export async function loadJournal(): Promise<{ states: [string, AgentState][]; pending: TurnRecord[]; retired: [string, AgentState][] }> {
+export async function loadJournal(): Promise<{ states: [string, AgentState][]; pending: TurnRecord[]; history?: z.infer<typeof watermark>; retired: [string, AgentState][] }> {
   const journal = await readJson(file, (value) => schema.parse(value), { v: 1 as const, states: [], pending: [] });
   const snapshotText = await readText(retiredFile);
   const snapshot = snapshotText === null ? null : retiredSchema.parse(JSON.parse(snapshotText));
@@ -56,7 +57,7 @@ export async function loadJournal(): Promise<{ states: [string, AgentState][]; p
     // only fill in agents that the snapshot does not have.
     if (entry.g === generation || !retired.has(entry.id)) retired.set(entry.id, entry.s);
   }
-  return { states: journal.states, pending: journal.pending, retired: [...retired] };
+  return { states: journal.states, pending: journal.pending, history: journal.history, retired: [...retired] };
 }
 function queue(task: () => Promise<void>): Promise<void> {
   const write = writes.then(task);
@@ -80,7 +81,7 @@ export type RetiredUpdate = {
  * Writes retirements before the live journal, so a crash between the files
  * cannot lose an agent: a copy in both files resolves to the live one.
  */
-export function saveJournal(live: Map<string, AgentState>, pending: Map<string, TurnRecord>, retired?: RetiredUpdate): Promise<void> {
+export function saveJournal(live: Map<string, AgentState>, pending: Map<string, TurnRecord>, retired?: RetiredUpdate, history?: z.infer<typeof watermark>): Promise<void> {
   const tasks: Promise<void>[] = [];
   // Serialize now: the state objects can change before the queued write runs.
   const lines = retired?.changed.map(([id, state]) => `,"id":${JSON.stringify(id)},"s":${JSON.stringify(state)}}`) ?? [];
@@ -89,7 +90,7 @@ export function saveJournal(live: Map<string, AgentState>, pending: Map<string, 
     await appendFile(retiredLog, lines.map((line) => `{"g":${generation}${line}\n`).join(""), "utf8");
     logLines += lines.length;
   }));
-  const liveText = JSON.stringify({ v: 1, states: [...live], pending: [...pending.values()] });
+  const liveText = JSON.stringify({ v: 1, states: [...live], pending: [...pending.values()], history });
   tasks.push(queue(() => replace(file, liveText)));
   if (retired && (retired.compact || legacySnapshot || logLines + lines.length >= Math.max(MIN_COMPACT_LINES, retired.all.size / 2))) {
     legacySnapshot = false;

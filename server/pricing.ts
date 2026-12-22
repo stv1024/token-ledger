@@ -1,4 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { createHash } from 'node:crypto';
+import { providerBaseEntries } from '../shared/semantics.ts';
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
@@ -67,6 +69,22 @@ let loadPromise: Promise<void> | null = null;
 let revision = 0;
 function bumpRevision() { revision++; notifyLedgerFeed(); }
 export const pricingRevision = () => `${revision}:${preferencesRevision()}:${providerBasesRevision()}`;
+
+let cachedRevision = '';
+let fingerprint = '';
+/** Process counters can repeat across restarts. Bump the format when built-in rules change. */
+export function interpretation() {
+  const current = pricingRevision();
+  if (cachedRevision !== current) {
+    const { openRouterPricing, builtinPricing, customPricesOverride } = getPreferences();
+    fingerprint = createHash('sha256').update(JSON.stringify([
+      'history-v1', providerBaseEntries(), overridePrices, openRouterPricing, builtinPricing,
+      customPricesOverride, openRouterPricing ? openRouterPrices : [],
+    ])).digest('base64url');
+    cachedRevision = current;
+  }
+  return fingerprint;
+}
 
 async function loadOverrides(): Promise<void> {
   await mkdir(DATA_DIR, { recursive: true });

@@ -47,7 +47,7 @@ test('a catalog remove for an agent that still exists keeps its turn open; a con
   } } } as unknown as PaseoApi;
   const tracker = await import('./tracker.ts');
   const store = await import('./store.ts');
-  const records = () => store.allRecords().map((record) => [record.agentId, record.status]);
+  const records = () => store.historyIndex().recentRecords().map((record) => [record.agentId, record.status]);
   const waitForRecords = async (count: number) => {
     for (let i = 0; i < 200 && records().length < count; i++) await new Promise<void>((resolve) => setTimeout(resolve, 10));
   };

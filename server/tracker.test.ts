@@ -35,7 +35,7 @@ test('tracker starts without UI, serves validated RPCs, normalizes raw disk usag
     status: 'idle', updatedAt: '2026-09-14T00:00:00Z', lastUsage: undefined };
   const handle = { refresh: async () => snapshot, current: () => snapshot,
     timeline: { append: async (item: {id: string; data: {quality: string}}) => {
-      const lines = await readFile(join(dir, "ledger.jsonl"), "utf8");
+      const lines = await readFile(store.dataFilePath(), "utf8");
       assert.ok(lines.includes(item.id.replace("token-ledger:", "")), "summary must follow durable append");
       published.push(item);
       if (published.length === 1) throw new Error("simulate uncertain transport acknowledgement");
@@ -75,7 +75,7 @@ test('tracker starts without UI, serves validated RPCs, normalizes raw disk usag
     assert.equal(result.records[0].requests?.[0].cacheWrite, 10);
     assert.equal(result.records[0].quality, 'partial');
     await tracker.whenPersisted();
-    assert.equal(store.allRecords()[0].input, 100);
+    assert.equal(store.historyIndex().recentRecords()[0].input, 100);
     // Moving from memory to disk changes the revision once; then it is stable.
     const stored = await tracker.handleSync({agentId: "a"}, {paseo});
     assert.deepEqual(stored.summary, result.summary);
@@ -127,7 +127,7 @@ test('tracker starts without UI, serves validated RPCs, normalizes raw disk usag
     assert.equal(published[0].id, published[1].id);
     assert.equal(published[1].data.quality, "partial");
     timeline({ agentId: 'a', timestamp: '2026-09-14T00:00:02Z', event: {type: 'turn_started', provider: 'codex', turnId: 't2'} });
-    assert.equal(store.allRecords().length, 1);
+    assert.equal(store.historyIndex().recentRecords().length, 1);
   } finally {
     await tracker.stopTracker();
     if (oldHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = oldHome;
