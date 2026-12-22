@@ -171,7 +171,12 @@ const HistoryPageOutput = HistoryResult.extend({
   rows: z.array(z.object({ rowKey: z.string(), row: TurnRowSchema })),
   nextCursor: token.nullable(),
 });
-const HistorySummaryOutput = HistoryResult.extend({ summary: SummarySchema, matchedRows: count });
+const HistorySummaryOutput = HistoryResult.extend({
+  summary: SummarySchema, matchedRows: count,
+  /** Largest known token sum for one matching turn. Null means no known counts.
+   * Older servers omit this field. */
+  maxTurnTokens: z.number().nonnegative().nullable().optional(),
+});
 export type HistoryPageQuery = z.infer<typeof HistoryPageInput>;
 export type HistorySummaryQuery = z.infer<typeof HistorySummaryInput>;
 export type HistoryPage = z.infer<typeof HistoryPageOutput>;

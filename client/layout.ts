@@ -4,7 +4,7 @@ import type { PluginClientContext } from '@getpaseo/plugin/client';
 /** Pane width is independent of the host's mobile/desktop layout. */
 export function useDenseLayout(compact: boolean) {
   const [width, setWidth] = useState(0);
-  return { dense: width > 0 ? width < 410 : compact, setWidth };
+  return { dense: width > 0 ? width < 560 : compact, width, setWidth };
 }
 
 /** Scoped to one client contribution, using only currently mounted icons. */

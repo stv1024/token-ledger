@@ -46,15 +46,19 @@ export function readModel(pending: Iterable<TurnRecord> = [], agentId?: string, 
     staged.set(record.agentId, rows);
   }
   const ids = agentId === undefined ? new Set([...index.agents.keys(), ...staged.keys()]) : [agentId];
-  const groups = new Map<string, { summary: typeof EMPTY_SUMMARY; lastEndedAt: string | null }>();
+  const groups = new Map<string, {
+    summary: typeof EMPTY_SUMMARY; lastEndedAt: string | null; committedMaxTurnTokens: number | null;
+  }>();
   for (const id of ids) {
     const agent = index.agents.get(id);
     const count = agent ? (end === index.end ? agent.positions.length : agent.count(end)) : 0;
     const rows = staged.get(id) ?? [];
     if (!count && !rows.length) continue;
-    const summary = agent ? index.totals.agents.get(id)!.sum(agent, count, range) : { ...EMPTY_SUMMARY };
+    const committed = agent && index.totals.agents.get(id)!.sum(agent, count, range);
+    const summary = { ...(committed?.summary ?? EMPTY_SUMMARY) };
     for (const row of rows) if (matches(Date.parse(row.endedAt), range)) addRow(summary, row);
-    groups.set(id, { summary: rounded(summary), lastEndedAt: rows.at(-1)?.endedAt ?? agent?.last.endedAt ?? null });
+    groups.set(id, { summary: rounded(summary), committedMaxTurnTokens: committed?.maxTurnTokens ?? null,
+      lastEndedAt: rows.at(-1)?.endedAt ?? agent?.last.endedAt ?? null });
   }
   const committed = agentId === undefined ? end : index.agents.get(agentId)?.positions.length ?? 0;
   const revision = [index.meta.generation, index.totals.revision, committed, ...keys].join(':');

@@ -1,181 +1,134 @@
-import { useDenseLayout } from "./layout.ts";
-import type { PluginTheme } from "@getpaseo/plugin";
-import { type PluginScreenProps } from "@getpaseo/plugin/client";
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useState } from "react";
-import { useOverview } from "./data.ts";
-import { Pressable, Text, View } from "react-native";
-import type { AgentUsageRow } from "../shared/ledger.ts";
-import { costOrTokens, fmtTime, SummaryRow, UsageCoverageNote } from "./ui.tsx";
-import { parseRange, RANGE_LABELS, RANGES, useRangeStart, type Range } from "./range.ts";
+import type { PluginScreenProps } from '@getpaseo/plugin/client';
+import { Icon, ScrollView, TextInput } from '@getpaseo/plugin/client/ui';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Text, View } from 'react-native';
+import { Button, line, LiveStatus, numeric, Ranges, type Themed } from './controls.tsx';
+import { useOverview } from './data.ts';
+import { useDenseLayout } from './layout.ts';
+import { measure, sessions, sortLabels, type SortKey } from './metrics.ts';
+import { SessionLedger } from './panel.tsx';
+import { parseRange, useRangeStart, type Range } from './range.ts';
+import { SummaryCard } from './summary.tsx';
+import { fmtTime } from './ui.tsx';
 
+type Session = ReturnType<typeof sessions>[number];
+const columns = [96, 64, 122, 104];
 
-function agentStatusColor(row: AgentUsageRow, theme: PluginTheme): string {
-  if (row.active) return theme.colors.accent;
-  if (row.status === "error") return theme.colors.statusDanger;
-  if (row.status === null || row.status === "closed") return theme.colors.border;
-  return theme.colors.statusSuccess;
-}
-
-function AgentRow({
-  row,
-  theme,
-  onOpen,
-}: {
-  row: AgentUsageRow;
-  theme: PluginTheme;
-  onOpen: (() => void) | null;
+function SessionRow({ item, theme, wide, onOpen, restore }: Themed & {
+  item: Session; wide: boolean; onOpen(): void; restore: boolean;
 }) {
-  const name = row.title ?? row.agentId.slice(0, 8);
-  const meta = [row.model ?? row.provider, row.lastActivityAt ? fmtTime(row.lastActivityAt) : null]
-    .filter(Boolean)
-    .join(" · ");
-  return (
-    <Pressable
-      disabled={!onOpen}
-      onPress={onOpen ?? undefined}
-      style={({ pressed }) => ({
-        flexDirection: "row",
-        alignItems: "center",
-        gap: 10,
-        paddingVertical: 9,
-        paddingHorizontal: 4,
-        borderBottomWidth: 1,
-        borderBottomColor: theme.colors.border,
-        backgroundColor: pressed ? theme.colors.surface1 : "transparent",
-      })}
-    >
-      <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: agentStatusColor(row, theme) }} />
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 13 }}>
-          {name}
-        </Text>
-        {meta ? (
-          <Text numberOfLines={1} style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-            {meta}
-          </Text>
-        ) : null}
+  const { row, workspace, title } = item;
+  const c = theme.colors;
+  const ref = useRef<View>(null);
+  useEffect(() => { if (restore) ref.current?.focus(); }, [restore]);
+  const { turns, tokenLabel, costLabel, missingCost } = measure(row.summary);
+  const snapshot = !turns && !!row.summary.unmeasuredTurns;
+  const tokens = snapshot ? 'Snapshot' : tokenLabel;
+  const cost = snapshot ? 'Excluded' : costLabel;
+  const partial = !!(row.summary.partialCostTurns || missingCost) && row.summary.effectiveCostUsd != null;
+  const time = row.lastActivityAt ? fmtTime(row.lastActivityAt) : 'Unknown';
+  const meta = [row.active && 'Active', workspace, row.model ?? row.provider, !wide && time].filter(Boolean).join(' · ');
+  const numbers = [time, snapshot ? '' : String(turns), tokens, cost];
+  return <View style={{ borderBottomColor: c.border, borderBottomWidth: 1 }}>
+    <Button theme={theme} buttonRef={ref} onPress={onOpen}
+      accessibilityLabel={`${title}, ${meta}, ${turns} turns, ${tokens} tokens, ${cost}${partial ? ' partial' : ''}`}
+      style={{ paddingVertical: 10, paddingHorizontal: wide ? 10 : 4, borderColor: 'transparent' }}>
+      <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+        <Text numberOfLines={wide ? 1 : 2} style={{ fontSize: 14, fontWeight: '500', color: c.foreground }}>{title}</Text>
+        {!!meta && <Text numberOfLines={wide ? 1 : 2} style={{ fontSize: 12, color: c.foregroundMuted }}>{meta}</Text>}
       </View>
-      <View style={{ alignItems: "flex-end", gap: 2 }}>
-        <Text style={{ color: theme.colors.foreground, fontSize: 13, fontVariant: ["tabular-nums"] }}>
-          {costOrTokens(row.summary)}
-        </Text>
-        <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11, fontVariant: ["tabular-nums"] }}>
-          {row.summary.turns} turn{row.summary.turns === 1 ? "" : "s"}
-        </Text>
-      </View>
-    </Pressable>
-  );
+      {wide ? numbers.map((value, i) =>
+        <Text key={i} style={{ ...numeric, width: columns[i], textAlign: 'right', color: c.foreground,
+          fontSize: 13, fontWeight: i === 3 ? '600' : '400' }}>{value}{i === 3 && partial ? ' *' : ''}</Text>)
+        : <View style={{ alignItems: 'flex-end', gap: 4, maxWidth: '42%' }}>
+          <Text style={{ ...numeric, fontWeight: '600', fontSize: 14, color: c.foreground }}>{cost}{partial ? ' *' : ''}</Text>
+          <Text style={{ ...numeric, color: c.foregroundMuted, fontSize: 12 }}>{tokens}{snapshot ? '' : ' tok'}</Text>
+        </View>}
+      <Icon name="ChevronRight" size={15} color={c.foregroundMuted} />
+    </Button>
+  </View>;
 }
 
-function RangePicker({ range, theme, onRange }: { range: Range; theme: PluginTheme; onRange: (range: Range) => void }) {
-  return (
-    <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
-      {RANGES.map((option) => {
-        const selected = option === range;
-        return (
-          <Pressable
-            key={option}
-            disabled={selected}
-            accessibilityRole="button"
-            accessibilityState={{ selected }}
-            onPress={() => onRange(option)}
-            style={({ pressed }) => ({
-              paddingVertical: 4,
-              paddingHorizontal: 10,
-              borderRadius: 6,
-              borderWidth: 1,
-              borderColor: selected ? theme.colors.accent : theme.colors.border,
-              backgroundColor: selected ? theme.colors.surface2 : pressed ? theme.colors.surface1 : "transparent",
-            })}
-          >
-            <Text style={{ color: selected ? theme.colors.foreground : theme.colors.foregroundMuted, fontSize: 12 }}>
-              {RANGE_LABELS[option]}
+/** Screen params seed the range. List filters and drill-down stay local to
+ * preserve search, scroll position and the host's navigation history. */
+export function TokenLedgerOverview({ theme, layout, navigation, params, openSettings }:
+  PluginScreenProps & { openSettings(): void }) {
+  const initial = parseRange(params.range);
+  const [range, setRange] = useState<Range>(initial);
+  useEffect(() => setRange(initial), [initial]);
+  const live = useOverview(useRangeStart(range));
+  const { data } = live;
+  const { dense, width, setWidth } = useDenseLayout(layout.compact);
+  const wide = width >= 720;
+  const c = theme.colors;
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState<SortKey>('cost');
+  const [descending, setDescending] = useState(true);
+  const [selected, setSelected] = useState<Session | null>(null);
+  const [restore, setRestore] = useState<string | null>(null);
+  const list = useMemo(() => sessions(data?.groups ?? [], search, sort, descending),
+    [data?.groups, search, sort, descending]);
+  const count = data?.groups.reduce((n, group) => n + group.agents.length, 0) ?? 0;
+  const header = { fontWeight: '700', color: c.foreground } as const;
+  return <>
+    <ScrollView style={{ flex: 1, backgroundColor: c.surface0, display: selected ? 'none' : 'flex' }}
+      onLayout={e => { if (e.nativeEvent.layout.width) setWidth(e.nativeEvent.layout.width); }}
+      keyboardShouldPersistTaps="handled"
+      contentContainerStyle={{ width: '100%', maxWidth: 1100, alignSelf: 'center', padding: dense ? 12 : 24, gap: 18 }}>
+      <View style={{ ...line, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <Text accessibilityRole="header" style={{ ...header, fontSize: dense ? 19 : 23 }}>Usage overview</Text>
+        {wide && <View style={{ flex: 1 }} />}
+        {wide && <Ranges {...{ theme, dense, range, onRange: setRange }} />}
+        <Button theme={theme} icon="Settings" accessibilityLabel="TokenLedger settings" onPress={openSettings} />
+        {!wide && <View style={{ width: '100%' }}><Ranges {...{ theme, dense, range, onRange: setRange }} /></View>}
+      </View>
+      <LiveStatus theme={theme} live={live} />
+      {data && <>
+        <SummaryCard theme={theme} summary={data.totals} coverage={data.history?.coverage} dense={dense} />
+        {count > 0 && <View style={{ gap: 12, marginTop: 6 }}>
+          <View style={{ ...line, flexWrap: 'wrap' }}>
+            <Text accessibilityRole="header" style={{ ...header, fontSize: 17, marginRight: 6 }}>
+              Sessions <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{search ? `${list.length} / ` : ''}{count}</Text>
             </Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
-/** Params seed the initial range; switching is local — openScreen is router.push and stacks history. */
-export function TokenLedgerOverview({
-  theme,
-  layout,
-  navigation,
-  params,
-  openSettings,
-}: PluginScreenProps & { openSettings: () => void }) {
-  const paramRange = parseRange(params.range);
-  const [range, setRange] = useState(paramRange);
-  useEffect(() => setRange(paramRange), [paramRange]);
-  const { data, error } = useOverview(useRangeStart(range));
-  const { dense, setWidth } = useDenseLayout(layout.compact);
-
-  const styles = useMemo(
-    () => ({
-      screen: { flex: 1, backgroundColor: theme.colors.surface0 },
-      content: { padding: dense ? 12 : 20, gap: 16 },
-      sectionLabel: {
-        color: theme.colors.foregroundMuted,
-        fontSize: 11,
-        fontWeight: "600" as const,
-        letterSpacing: 0.6,
-        textTransform: "uppercase" as const,
-      },
-      muted: { color: theme.colors.foregroundMuted, fontSize: 13 },
-    }),
-    [theme, dense],
-  );
-
-  return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.content} onLayout={(event) => setWidth(event.nativeEvent.layout.width)}>
-      <View style={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-        <View style={{ flex: 1 }}>
-          <RangePicker range={range} theme={theme} onRange={setRange} />
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="TokenLedger settings"
-          hitSlop={8}
-          onPress={openSettings}
-          style={({ pressed }) => ({ padding: 4, borderRadius: 6, backgroundColor: pressed ? theme.colors.surface1 : "transparent" })}
-        >
-          <Icon name="Settings" size={16} color={theme.colors.foregroundMuted} />
-        </Pressable>
-      </View>
-      {error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{String(error)}</Text> : null}
-      {data ? (
-        <>
-          <View style={{ gap: 8 }}>
-            <Text style={styles.sectionLabel}>All sessions</Text>
-            <SummaryRow summary={data.totals} theme={theme} dense={dense} />
-            <UsageCoverageNote theme={theme} />
+            {wide && <View style={{ flex: 1 }} />}
+            <View style={{ ...line, paddingHorizontal: 9, borderColor: c.border, borderWidth: 1,
+              borderRadius: 7, flex: wide ? undefined : 1, minWidth: 135, width: wide ? 222 : undefined }}>
+              <Icon name="Search" size={15} color={c.foregroundMuted} />
+              <TextInput accessibilityLabel="Search sessions" placeholder="Search sessions" placeholderTextColor={c.foregroundMuted}
+                value={search} onChangeText={setSearch} autoCorrect={false} autoCapitalize="none"
+                style={{ color: c.foreground, flex: 1, minWidth: 0, height: 36, fontSize: 13, padding: 0 }} />
+              {!!search && <Button theme={theme} icon="X" accessibilityLabel="Clear search"
+                style={{ paddingHorizontal: 3, borderColor: 'transparent' }} onPress={() => setSearch('')} />}
+            </View>
+            <View style={{ ...line, gap: 4, flexWrap: 'wrap' }}>
+              {(Object.keys(sortLabels) as SortKey[]).map(key => <Button key={key} theme={theme} label={sortLabels[key]}
+                accessibilityLabel={`Sort sessions by ${sortLabels[key]}`} accessibilityState={{ selected: key === sort }}
+                style={{ paddingHorizontal: dense ? 6 : 9 }} onPress={() => setSort(key)} />)}
+              <Button theme={theme} icon={descending ? 'ArrowDown' : 'ArrowUp'}
+                accessibilityLabel={descending ? 'Descending, switch to ascending' : 'Ascending, switch to descending'}
+                onPress={() => setDescending(!descending)} />
+            </View>
           </View>
-          {data.groups.length === 0 ? (
-            <Text style={styles.muted}>{range === "all" ? "No usage recorded yet." : "No usage in this range."}</Text>
-          ) : (
-            data.groups.map((group) => (
-              <View key={group.workspaceId ?? "__none__"} style={{ gap: 4 }}>
-                <Text style={styles.sectionLabel}>
-                  {group.workspaceName ?? (group.workspaceId ? group.workspaceId.slice(0, 8) : "Other sessions")}
-                </Text>
-                {group.agents.map((row) => (
-                  <AgentRow
-                    key={row.agentId}
-                    row={row}
-                    theme={theme}
-                    onOpen={navigation ? () => navigation.openAgent({ agentId: row.agentId }) : null}
-                  />
-                ))}
-              </View>
-            ))
-          )}
-        </>
-      ) : (
-        <Text style={styles.muted}>Loading…</Text>
-      )}
+          {!list.length ? <Text style={{ color: c.foregroundMuted }}>No matching sessions.</Text> :
+            <View>
+              {wide && <View style={{ ...line, backgroundColor: c.surface1, padding: 11, borderRadius: 6 }}>
+                {['Session', 'Last active', 'Turns', 'Known tokens', 'Known cost'].map((title, i) =>
+                  <Text key={title} style={{ color: c.foregroundMuted, fontSize: 12,
+                    ...(i ? { width: columns[i - 1], textAlign: 'right' } : { flex: 1 }) }}>{title}</Text>)}
+                <View style={{ width: 15 }} />
+              </View>}
+              {list.map(item => <SessionRow key={item.row.agentId} {...{ theme, wide, item }}
+                restore={restore === item.row.agentId}
+                onOpen={() => { setRestore(null); setSelected(item); }} />)}
+              {list.some(({ row: { summary: s } }) => s.effectiveCostUsd != null && (s.partialCostTurns || measure(s).missingCost)) &&
+                <Text style={{ fontSize: 12, color: c.foregroundMuted, paddingTop: 10 }}>* Partial cost or unpriced turns</Text>}
+            </View>}
+        </View>}
+      </>}
     </ScrollView>
-  );
+    {selected && <SessionLedger theme={theme} compact={layout.compact} agentId={selected.row.agentId}
+      title={selected.title} subtitle={[selected.workspace, selected.row.provider, selected.row.model].filter(Boolean).join(' · ')}
+      initialRange={range} onBack={() => { setRestore(selected.row.agentId); setSelected(null); }}
+      openAgent={navigation && selected.row.status != null ? () => navigation.openAgent({ agentId: selected.row.agentId }) : undefined} />}
+  </>;
 }

@@ -66,38 +66,48 @@ export class AgentIndex {
   }
 }
 
+type Aggregate = { summary: Summary; maxTurnTokens: number | null };
+const emptyAggregate = (): Aggregate => ({ summary: { ...EMPTY_SUMMARY }, maxTurnTokens: null });
+
 export class AgentTotals {
   private rows = new Contributions();
   get length() { return this.rows.length; }
-  private total = { ...EMPTY_SUMMARY };
+  private total = emptyAggregate();
   // Most live ranges are stable local midnights. Extend hot ranges on each append.
-  private ranges = new Map<string, { range: Range; value: Summary }>();
+  private ranges = new Map<string, { range: Range; value: Aggregate }>();
+
+  private accumulate(value: Aggregate, ordinal: number) {
+    const tokens = this.rows.addTo(value.summary, ordinal);
+    if (tokens !== null && (value.maxTurnTokens === null || tokens > value.maxTurnTokens)) {
+      value.maxTurnTokens = tokens;
+    }
+  }
 
   add(record: TurnRecord) {
     const i = this.rows.length;
     this.rows.push(enrichTurn(record, i + 1));
-    this.rows.addTo(this.total, i);
+    this.accumulate(this.total, i);
     if (this.ranges.size) {
       const time = Date.parse(record.endedAt);
-      for (const { range, value } of this.ranges.values()) if (matches(time, range)) this.rows.addTo(value, i);
+      for (const { range, value } of this.ranges.values()) if (matches(time, range)) this.accumulate(value, i);
     }
   }
 
-  sum(index: AgentIndex, count: number, range: Range) {
+  sum(index: AgentIndex, count: number, range: Range): { summary: Readonly<Summary>; readonly maxTurnTokens: number | null } {
     const current = count === this.rows.length;
-    if (current && range.since === undefined && range.until === undefined) return { ...this.total };
+    if (current && range.since === undefined && range.until === undefined) return this.total;
     const key = JSON.stringify([range.since, range.until]);
     const hit = current && this.ranges.get(key);
-    if (hit) return { ...hit.value };
-    const value = { ...EMPTY_SUMMARY };
+    if (hit) return hit.value;
+    const value = emptyAggregate();
     for (let i = 0; i < count; i++) {
-      if (matches(index.positions[i].time, range)) this.rows.addTo(value, i);
+      if (matches(index.positions[i].time, range)) this.accumulate(value, i);
     }
     if (current) {
       if (this.ranges.size >= 8) this.ranges.delete(this.ranges.keys().next().value!);
       this.ranges.set(key, { range, value });
     }
-    return { ...value };
+    return value;
   }
 }
 
