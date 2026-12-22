@@ -19,19 +19,14 @@ const { enrichTurn } = await import('../../server/pricing.ts');
 const { summaryFromRows } = await import('../../server/read-model.ts');
 const store = await import('../../server/store.ts');
 
-test('baseline: exactly 2200 stays, 2201 trims globally to 2000, IDs remain in memory', async () => {
-  assert.equal(store.dataFilePath(), join(home, 'plugins', 'token-ledger', 'ledger.jsonl'));
+test('production store keeps the quiet agent above the former trim threshold', async () => {
   const first = { ...record(1), agentId: 'quiet' };
   await store.appendRecord(first);
-  for (let i = 2; i <= 2200; i++) await store.appendRecord(record(i));
-  assert.equal(store.allRecords().length, 2200);
-  assert.equal(store.recordsForAgent('quiet', 50).length, 1);
-  await store.appendRecord(record(2201));
-  assert.equal(store.recordsForAgent('quiet', 50).length, 0);
-  assert.equal(store.hasRecord(first.id), true);
+  for (let i = 2; i <= 2201; i++) await store.appendRecord(record(i));
+  assert.equal(store.historyIndex().agents.get('quiet').positions.length, 1);
+  assert.equal(store.historyIndex().has(first), true);
   const disk = (await readFile(store.dataFilePath(), 'utf8')).trim().split('\n').map(s => JSON.parse(s));
-  assert.deepEqual(disk, store.allRecords());
-  assert.deepEqual(disk.map(r => r.output), Array.from({ length: 2000 }, (_, i) => i + 202));
+  assert.deepEqual(disk.map(r => r.output), Array.from({ length: 2201 }, (_, i) => i + 1));
 });
 
 const agent = 'legacy';

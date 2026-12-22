@@ -40,8 +40,8 @@ test('startup replays pending writes idempotently, settles missing agents, and p
     const before = await tracker.handleSync({agentId:'live'}, {paseo});
     assert.equal(before.inFlight?.input, 50);
     await tracker.whenPersisted();
-    assert.equal(store.allRecords().filter((r) => r.id === pending.id).length, 1);
-    assert.match(store.allRecords().find((r) => r.agentId === 'missing')!.source, /^recovered_interruption:/);
+    assert.equal(store.historyIndex().recentRecords().filter((r) => r.id === pending.id).length, 1);
+    assert.match(store.historyIndex().recentRecords().find((r) => r.agentId === 'missing')!.source, /^recovered_interruption:/);
     assert.equal(published.length, 0);
     observe({agentId:'live', timestamp:'2026-09-14T00:00:02Z', event:{type:'turn_completed', provider:'codex', turnId:'t', usage:{inputTokens:120, cachedInputTokens:60, outputTokens:20}}});
     const after = await tracker.handleSync({agentId:'live'}, {paseo});

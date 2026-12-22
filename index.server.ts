@@ -1,4 +1,7 @@
 import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { ledgerHistoryPage, ledgerHistorySummary } from "./shared/ledger.ts";
+import { historyPage, historySummary } from "./server/history.ts";
+import { ensurePricing } from "./server/pricing.ts";
 import { ledgerEnsure, ledgerOverview, ledgerOverviewFeed, ledgerSync, ledgerSyncFeed } from "./shared/ledger.ts";
 import { ensureTracker, handleEnsure, handleOverview, handleSync, observeStart, observeEnd, prepareAgent, serveOverview, serveSync, stopTracker } from "./server/tracker.ts";
 import { initializePreferences } from './server/preferences.ts';
@@ -8,6 +11,13 @@ import type { PaseoApi } from './server/paseo-types.ts';
 export default function contribute(server: PluginServerContext) {
   const preferences = initializePreferences(server);
   const ready = async (paseo: PaseoApi) => { await preferences.ready; await refreshProviderBases(paseo); };
+  const historyReady = async (paseo: PaseoApi) => {
+    await ready(paseo);
+    await ensureTracker(paseo);
+    await ensurePricing();
+  };
+  server.handle(ledgerHistoryPage, async (input, context) => { await historyReady(context.paseo); return historyPage(input); });
+  server.handle(ledgerHistorySummary, async (input, context) => { await historyReady(context.paseo); return historySummary(input); });
   server.handle(ledgerSync, async (input, context) => { await ready(context.paseo); return handleSync(input, context); });
   server.handle(ledgerEnsure, async (input, context) => { await ready(context.paseo); return handleEnsure(input, context); });
   server.handle(ledgerOverview, async (input, context) => { await ready(context.paseo); return handleOverview(input, context); });

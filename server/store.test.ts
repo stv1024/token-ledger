@@ -20,8 +20,13 @@ test('concurrent appends and retention preserve disk/memory order and legacy v1 
     await store.appendRecord(records.at(-1)!);
     await store.flushStore();
     const persisted = (await readFile(store.dataFilePath(), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
-    assert.equal(persisted.length, 2002);
-    assert.deepEqual(persisted, store.allRecords());
+    assert.equal(persisted.length, 2203);
+    assert.deepEqual(persisted, JSON.parse(JSON.stringify(records)));
+    assert.equal(store.historyIndex().recentRecords().length, 512);
+    for (const [id, group] of store.historyIndex().agents) {
+      const raw = await store.indexedRecords(group.positions);
+      assert.deepEqual(raw, persisted.filter(row => row.agentId === id));
+    }
     assert.equal(persisted.at(-1).input, 2202);
     assert.equal(new Set(persisted.map(r => r.id)).size, persisted.length);
   } finally {

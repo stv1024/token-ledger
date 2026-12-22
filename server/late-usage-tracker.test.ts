@@ -66,7 +66,7 @@ test('tracker persists the drained turn and prices bare antigravity model IDs in
     assert.equal(synced.inFlight?.input, 200);
     turn('turn_canceled', 'B', 2);
     await tracker.stopTracker();
-    const records = store.allRecords();
+    const records = store.historyIndex().recentRecords();
     assert.deepEqual(records.map((record) => [record.turnId, record.status, record.input]), [['A', 'canceled', 1_000_000], ['B', 'canceled', 200]]);
   } finally {
     await tracker.stopTracker();

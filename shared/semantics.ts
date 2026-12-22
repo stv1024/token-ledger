@@ -23,6 +23,7 @@ export function setProviderBases(next: Record<string, string>) {
   basesRevision++;
 }
 export const providerBasesRevision = () => basesRevision;
+export const providerBaseEntries = () => [...bases].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
 
 /** The harness whose usage contract a provider follows; unresolved names stay as they are. */
 export function harnessOf(provider: string | null): string | null {

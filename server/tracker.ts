@@ -7,16 +7,17 @@ import type { PaseoAgent, PaseoAgentTimelineEvent, PaseoApi } from "./paseo-type
 import type { AgentUsageRow, InFlight, OverviewResult, Summary, SyncResult, TurnRecord, UsageSnapshot } from "../shared/ledger.ts";
 import { freshInput, lateTurnUsage, tokenScope, usageSemantics } from "../shared/semantics.ts";
 import { finalizeTurn } from '../shared/aggregate.ts';
-import { ensurePricing, enrichTurn } from "./pricing.ts";
+import { ensurePricing, enrichTurn, interpretation } from "./pricing.ts";
 import {
-  allRecords,
+  recordedTurn, historyIndex, prepareTotals,
   flushStore,
   appendRecord,
   lastRecordForAgent,
   loadStore,
 } from "./store.ts";
 
-import { addSummary, readModel, summaryFromRows, EMPTY_SUMMARY } from "./read-model.ts";
+import { writeKey } from './history-index.ts';
+import { addSummary, coverage, liveRows, readModel, EMPTY_SUMMARY } from "./read-model.ts";
 import { Catalog } from "./catalog.ts";
 import { TimelinePublisher } from "./timeline.ts";
 import { TimelineSubscriptions } from './subscriptions.ts';
@@ -35,6 +36,7 @@ const retiredChanged = new Set<string>();
 let retiredCompact = false;
 // Until the journal is read, empty maps must not overwrite it (such as a stop before any start).
 let journalLoaded = false;
+let writeFailed = false;
 let subscriptions: TimelineSubscriptions | null = null;
 const agentRevisions = new Map<string, number>();
 const needsReconcile = new Set<string>();
@@ -53,7 +55,11 @@ function checkpoint(): void {
   if (stopped || checkpointTimer) return;
   checkpointTimer = setTimeout(() => {
     checkpointTimer = null;
-    void saveCheckpoint().catch((error) => console.error("token-ledger: checkpoint failed", error));
+    void saveCheckpoint().catch((error) => {
+      writeFailed = true;
+      notifyLedgerFeed();
+      console.error("token-ledger: checkpoint failed", error);
+    });
   }, 250);
 }
 function saveCheckpoint(): Promise<void> {
@@ -64,7 +70,9 @@ function saveCheckpoint(): Promise<void> {
   retiredCompact = false;
   // An agent that returned before this save is in the live journal instead.
   const changed = ids.flatMap((id): [string, AgentState][] => { const state = retired.get(id); return state ? [[id, state]] : []; });
-  return saveJournal(agents, pendingRecords, { changed, all: retired, compact })
+  const index = historyIndex();
+  return saveJournal(agents, pendingRecords, { changed, all: retired, compact },
+    { generation: index.meta.generation, end: index.end })
     .catch((error) => {
       for (const id of ids) retiredChanged.add(id);
       if (compact) retiredCompact = true;
@@ -84,25 +92,38 @@ function moveToRetired(agentId: string): void {
   checkpoint();
 }
 async function drainRecords(): Promise<void> {
+  if (!journalLoaded) return;
   // Write-ahead: a crash between append and checkpoint can safely retry the
-  // same immutable record ID. Failed appends remain pending for the next drain.
-  const batch = [...pendingRecords.values()];
-  await saveCheckpoint();
-  for (const record of batch) {
-    await appendRecord(record);
-    pendingRecords.delete(record.id);
-    if (liveRecords.delete(record.id) && trackerApi && !stopped) publisher.publish(trackerApi, record);
+  // same immutable v1 payload. Failed appends remain pending for the next drain.
+  const batch = [...pendingRecords];
+  try {
+    await saveCheckpoint();
+    for (const [key, record] of batch) {
+      await appendRecord(record);
+      pendingRecords.delete(key);
+      notifyLedgerFeed();
+      if (liveRecords.delete(key) && trackerApi && !stopped) publisher.publish(trackerApi, record);
+    }
+    if (batch.length) await saveCheckpoint();
+    if (writeFailed) { writeFailed = false; notifyLedgerFeed(); }
+  } catch (error) {
+    writeFailed = true;
+    notifyLedgerFeed();
+    throw error;
   }
-  await saveCheckpoint();
+}
+function scheduleDrain() {
+  persistence = persistence.catch(() => undefined).then(drainRecords);
+  void persistence.catch((error) => console.error("token-ledger: failed to persist turn", error));
 }
 function persist(record: TurnRecord | null): void {
   checkpoint();
   if (!record) return;
-  pendingRecords.set(record.id, record);
-  if (!record.source.startsWith("recovered_")) liveRecords.add(record.id);
+  const key = writeKey(record);
+  pendingRecords.set(key, record);
+  if (!record.source.startsWith("recovered_")) liveRecords.add(key);
   notifyLedgerFeed();
-  persistence = persistence.catch(() => undefined).then(drainRecords);
-  void persistence.catch((error) => console.error("token-ledger: failed to persist turn", error));
+  scheduleDrain();
 }
 /** Persists a transition's record and the drained turns it settled, then arms drain timers. */
 function settle(agentId: string, state: AgentState, record: TurnRecord | null = null): void {
@@ -223,8 +244,12 @@ export function ensureTracker(paseo: PaseoApi): Promise<void> {
   trackerApi = paseo;
   agentCatalog?.ensure();
   startPromise ??= (async () => {
-    await loadStore();
+    await ensurePricing();
     const journal = await loadJournal();
+    await loadStore(!!journal.history);
+    const index = historyIndex();
+    if (journal.history && (journal.history.generation !== index.meta.generation || journal.history.end > index.end))
+      throw new Error('History generation does not match the saved checkpoint');
     for (const [id, state] of journal.retired) retired.set(id, state);
     for (const [id, state] of journal.states) {
       // A crash after an agent returned can leave both copies; the live one is newer.
@@ -232,16 +257,14 @@ export function ensureTracker(paseo: PaseoApi): Promise<void> {
       agents.set(id, state);
       if (state.open) recovered.add(id);
     }
-    for (const record of journal.pending) pendingRecords.set(record.id, record);
-    journalLoaded = true;
+    for (const record of journal.pending) pendingRecords.set(writeKey(record), record);
     // Recover an already-appended turn from a checkpoint taken before closure.
-    const recorded = new Map(allRecords().map((record) => [record.id, record]));
     for (const [id, state] of agents) {
       // The drain window of a checkpointed draining turn has passed during the restart.
-      if (state.draining && recorded.has(state.draining.key)) state.draining = null;
+      if (state.draining && await recordedTurn(id, state.draining)) state.draining = null;
       settleDraining(id, state);
-      for (const drained of takeSettled(state)) pendingRecords.set(drained.id, drained);
-      const record = state.open ? recorded.get(state.open.key) : undefined;
+      for (const drained of takeSettled(state)) pendingRecords.set(writeKey(drained), drained);
+      const record = state.open ? await recordedTurn(id, state.open) : undefined;
       if (record) {
         state.open = null;
         state.lastClosedTurnId = record.turnId;
@@ -249,8 +272,10 @@ export function ensureTracker(paseo: PaseoApi): Promise<void> {
         state.prevSessionCostUsd = record.sessionCostUsd ?? state.prevSessionCostUsd;
       }
     }
-    await drainRecords();
     if (stopped) return;
+    journalLoaded = true;
+    if (pendingRecords.size) scheduleDrain();
+    else checkpoint();
     const bump = (id: string) => agentRevisions.set(id, (agentRevisions.get(id) ?? 0) + 1);
     subscriptions = new TimelineSubscriptions(paseo, {
       event: (event) => {
@@ -330,6 +355,7 @@ export function ensureTracker(paseo: PaseoApi): Promise<void> {
       }
       await Promise.allSettled([...catalog.agents.values()].filter((agent) => agent.status !== 'closed' && !agent.archivedAt)
         .map((agent) => subscriptions!.watch(agent.id)));
+      notifyLedgerFeed();
       console.log(`token-ledger: tracking ${subscriptions.size} agent(s)`);
     } catch (error) {
       await agentCatalog?.release();
@@ -349,12 +375,15 @@ export function stopTracker(): Promise<void> {
     if (checkpointTimer) clearTimeout(checkpointTimer);
     for (const pending of [...terminalTimers.values()]) { clearTimeout(pending.timer); pending.settle(); }
     await persistence.catch(() => undefined);
-    await drainRecords();
-    await flushStore();
-    await agentCatalog?.release();
-    agentCatalog = null;
-    await subscriptions?.dispose();
-    await catalog.dispose();
+    try {
+      await drainRecords();
+      await flushStore();
+    } finally {
+      await agentCatalog?.release();
+      agentCatalog = null;
+      await subscriptions?.dispose();
+      await catalog.dispose();
+    }
     // Timeline rows are optional; the ledger already has these records.
     await Promise.race([publisher.flush(), new Promise((resolve) => setTimeout(resolve, 250).unref())]);
   })();
@@ -403,33 +432,57 @@ function usageSnapshotFor(agentId: string): UsageSnapshot | null {
   };
 }
 
+/** An incomplete initial index or repricing pass must not hold the live feed. */
+async function readyForRead(paseo: PaseoApi) {
+  const ready = (async () => {
+    await ensureTracker(paseo);
+    await ensurePricing();
+    await prepareTotals();
+    return true;
+  })();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([ready, new Promise<false>(resolve => {
+      timer = setTimeout(() => resolve(false), 150);
+    })]);
+  } finally { clearTimeout(timer); }
+}
+
+function liveHistory(pendingRows: number, agentId?: string): NonNullable<SyncResult['history']> {
+  const index = historyIndex();
+  return { status: writeFailed ? 'write_failed' : 'ready', pendingRows,
+    coverage: coverage(index.end, agentId), pricingRevision: index.totals.revision };
+}
+const loading = { status: 'loading' as const, pendingRows: 0, coverage: null, pricingRevision: null };
+
 export async function handleSync(
   input: { agentId: string; limit?: number; knownRecordsRevision?: string },
   context: { paseo: PaseoApi },
 ): Promise<SyncResult> {
-  await ensureTracker(context.paseo);
-  await ensurePricing();
-  // Reads never wait for disk: records that are not appended yet come from memory.
-  const model = readModel(pendingRecords.values());
-  const group = model.groups.get(input.agentId);
-  const summary = group?.summary ?? { ...EMPTY_SUMMARY };
-  const recordsRevision = `${model.revision}:${input.agentId}:${input.limit ?? 50}`;
-  return {
-    inFlight: inFlightFor(input.agentId),
-    recordsRevision,
-    records: input.knownRecordsRevision === recordsRevision ? [] : (group?.rows.slice(0, input.limit ?? 50) ?? []),
-    summary,
-    ctx: peekState(input.agentId)?.lastCtx ?? null,
-    usageSnapshot: usageSnapshotFor(input.agentId),
+  const { agentId, limit = 50 } = input;
+  if (!await readyForRead(context.paseo)) return {
+    history: loading, recordsRevision: 'loading', records: [], summary: { ...EMPTY_SUMMARY },
+    inFlight: inFlightFor(agentId), ctx: peekState(agentId)?.lastCtx ?? null, usageSnapshot: usageSnapshotFor(agentId),
   };
+  const model = readModel(pendingRecords.values(), agentId);
+  const recordsRevision = `${model.revision}:${agentId}:${limit}`;
+  const history = liveHistory(model.pendingRows, agentId);
+  const result = {
+    history, recordsRevision, inFlight: inFlightFor(agentId), ctx: peekState(agentId)?.lastCtx ?? null,
+    usageSnapshot: usageSnapshotFor(agentId), summary: model.groups.get(agentId)?.summary ?? { ...EMPTY_SUMMARY },
+    records: input.knownRecordsRevision === recordsRevision ? [] : await liveRows(agentId, limit, model.staged.get(agentId)),
+  };
+  if (history.pricingRevision !== interpretation()) return handleSync(input, context);
+  return result;
 }
 
 export async function handleOverview(input: { since?: string }, context: { paseo: PaseoApi }): Promise<OverviewResult> {
-  const since = input.since ? Date.parse(input.since) : null;
-  await ensureTracker(context.paseo);
-  await ensurePricing();
-  const byAgent = readModel(pendingRecords.values()).groups;
+  const since = input.since ? Date.parse(input.since) : undefined;
+  if (!await readyForRead(context.paseo)) return { history: loading, groups: [], totals: { ...EMPTY_SUMMARY } };
   await catalog.ensureWorkspaces(context.paseo);
+  if (historyIndex().totals.revision !== interpretation()) return handleOverview(input, context);
+  const model = readModel(pendingRecords.values(), undefined, { since });
+  const byAgent = model.groups;
   const snapshots = catalog.agents;
   const workspaceNames = catalog.workspaceNames;
 
@@ -442,11 +495,9 @@ export async function handleOverview(input: { since?: string }, context: { paseo
     const snapshot = snapshots.get(agentId) ?? null;
     const state = peekState(agentId);
     const open = state?.open ?? null;
-    const summary = !stored ? { ...EMPTY_SUMMARY }
-      : since === null ? stored.summary
-      : summaryFromRows(stored.rows.filter((row) => Date.parse(row.endedAt) >= since));
+    const summary = stored?.summary ?? { ...EMPTY_SUMMARY };
     // A range lists only the agents that used tokens in it or that work now.
-    if (since !== null && summary.turns === 0 && open === null) continue;
+    if (since !== undefined && summary.turns === 0 && open === null) continue;
     addSummary(totals, summary);
     const row: AgentUsageRow = {
       agentId,
@@ -487,7 +538,7 @@ export async function handleOverview(input: { since?: string }, context: { paseo
           .localeCompare(b.workspaceName ?? b.workspaceId ?? "Other sessions");
     });
 
-  return { groups, totals };
+  return { groups, totals, history: liveHistory(model.pendingRows) };
 }
 
 type FeedContext<Event> = { paseo: PaseoApi; push(event: Event): Promise<void>; signal: AbortSignal };
@@ -501,10 +552,13 @@ export function serveSync(
   context: FeedContext<SyncResult>,
   timing?: FeedTiming,
 ): Promise<void> {
-  let knownRecordsRevision: string | undefined;
+  let previous: SyncResult | undefined;
   return runFeed(context, async () => {
-    const result = await handleSync({ ...input, knownRecordsRevision }, context);
-    knownRecordsRevision = result.recordsRevision;
+    const result = await handleSync({ ...input, knownRecordsRevision: previous?.recordsRevision }, context);
+    if (result.history?.status === 'loading' && previous) {
+      return { ...result, recordsRevision: previous.recordsRevision, summary: previous.summary };
+    }
+    previous = { ...result, records: [] };
     return result;
   }, timing ?? feedCadence());
 }
@@ -522,7 +576,13 @@ export function serveOverview(
   context: FeedContext<OverviewResult>,
   timing?: FeedTiming,
 ): Promise<void> {
-  return runFeed(context, () => handleOverview(input, context), timing ?? feedCadence());
+  let previous: OverviewResult | undefined;
+  return runFeed(context, async () => {
+    const result = await handleOverview(input, context);
+    if (result.history?.status === 'loading' && previous) return { ...previous, history: result.history };
+    previous = result;
+    return result;
+  }, timing ?? feedCadence());
 }
 
 export async function handleEnsure(_input: object, context: { paseo: PaseoApi }): Promise<{ tracking: boolean }> {
