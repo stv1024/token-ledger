@@ -1,27 +1,23 @@
-import { useDenseLayout } from "./layout.ts";
-import type { PluginTheme } from "@getpaseo/plugin";
-import { useAgent, type PluginAgentPanelProps } from "@getpaseo/plugin/client";
-import { ScrollView } from "@getpaseo/plugin/client/ui";
-import { useLedger } from "./data.ts";
-import { useEffect, useMemo, useState } from "react";
-import { Text, View } from "react-native";
-import type { Ctx, InFlight, TurnRow } from "../shared/ledger.ts";
-import { hitRate } from "../shared/pricing.ts";
-import {
-  fmtCost,
-  fmtCostSmall,
-  fmtDuration,
-  fmtHitRate,
-  fmtResidual,
-  fmtTime,
-  fmtTokens,
-  statusColor,
-  SummaryRow,
-  tokensLine,
-  turnColumns,
-  TurnTableHeader,
-  UsageCoverageNote,
-} from "./ui.tsx";
+import type { PluginTheme } from '@getpaseo/plugin';
+import { useAgent, type PluginAgentPanelProps } from '@getpaseo/plugin/client';
+import { ScrollView } from '@getpaseo/plugin/client/ui';
+import { useEffect, useRef, useState } from 'react';
+import { Text, View } from 'react-native';
+import type { Ctx, InFlight, SyncResult } from '../shared/ledger.ts';
+import { hitRate } from '../shared/pricing.ts';
+import { Button, line, LiveStatus, Notice, Ranges, type Themed } from './controls.tsx';
+import { useLedgerHistory } from './data.ts';
+import { useDenseLayout } from './layout.ts';
+import { amount, compact, dayLabel, hitLabel, knownTokens, PAGE_SIZE, parts, turnScale, type Counts } from './metrics.ts';
+import { useRangeStart, type Range } from './range.ts';
+import { Legend, SummaryCard } from './summary.tsx';
+import { Turn } from './turns.tsx';
+import { fmtDuration, fmtTime, fmtTokens } from './ui.tsx';
+
+function liveCounts(counts: Counts) {
+  if (knownTokens(counts) === null) return null;
+  return parts.map(([key, label]) => label + ' ' + compact(counts[key] ?? null)).join(' · ');
+}
 
 function useElapsed(startedAt: string | null): string {
   const [now, setNow] = useState(() => Date.now());
@@ -57,8 +53,8 @@ function CtxBar({ ctx, theme }: { ctx: Ctx; theme: PluginTheme }) {
 
 function InFlightCard({ inFlight, seq, theme }: { inFlight: InFlight; seq: number; theme: PluginTheme }) {
   const elapsed = useElapsed(inFlight.startedAt);
-  const tokens = tokensLine(inFlight.input, inFlight.cached, inFlight.output, inFlight.cacheWrite);
-  const pct = fmtHitRate(hitRate(inFlight.cached, inFlight.promptTokens, inFlight.minPromptTokens));
+  const tokens = liveCounts(inFlight);
+  const pct = hitLabel(hitRate(inFlight.cached, inFlight.promptTokens, inFlight.minPromptTokens));
   const ctx = inFlight.ctxUsed !== null && inFlight.ctxMax !== null ? { used: inFlight.ctxUsed, max: inFlight.ctxMax } : null;
   return (
     <View
@@ -83,12 +79,12 @@ function InFlightCard({ inFlight, seq, theme }: { inFlight: InFlight; seq: numbe
       {tokens ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"] }}>
           {tokens}
-          {pct ? ` (${pct} cached)` : ' (cache rate unknown)'}
+          {` · cache hit ${pct}`}
           {inFlight.modelCalls != null && inFlight.modelCalls > 0 ? ` · ${inFlight.modelCalls} observation${inFlight.modelCalls > 1 ? 's' : ''}` : ''}
         </Text>
       ) : (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontStyle: "italic" }}>
-          tokens & cost reported at turn end
+          Waiting for usage
         </Text>
       )}
       {inFlight.tokenScope !== 'turn' ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
@@ -96,7 +92,7 @@ function InFlightCard({ inFlight, seq, theme }: { inFlight: InFlight; seq: numbe
       </Text> : null}
       {inFlight.effectiveCostUsd !== null ? (
         <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"] }}>
-          {inFlight.costSource === 'reported' ? '' : '≈'}{fmtCost(inFlight.effectiveCostUsd)} {inFlight.partialCost ? 'partial estimate' : 'current turn'}
+          {amount(inFlight.effectiveCostUsd, inFlight.costSource !== 'reported')} {inFlight.partialCost ? 'partial estimate' : 'current turn'}
         </Text>
       ) : null}
       {inFlight.pricingWarning ? <Text style={{ color: theme.colors.statusWarning, fontSize: 11 }}>{inFlight.pricingWarning}</Text> : null}
@@ -106,231 +102,101 @@ function InFlightCard({ inFlight, seq, theme }: { inFlight: InFlight; seq: numbe
   );
 }
 
-/** One cell of the TURNS table: tokens on top, estimated cost below. */
-function TurnCell({
-  top,
-  bottom,
-  width,
-  theme,
-}: {
-  top: string;
-  bottom: string;
-  width: { minWidth: number };
-  theme: PluginTheme;
-}) {
-  return (
-    <View style={{ width: width.minWidth, alignItems: "flex-end" }}>
-      <Text style={{ color: theme.colors.foreground, fontSize: 12, fontVariant: ["tabular-nums"] }}>{top}</Text>
-      <Text style={{ maxWidth: width.minWidth, textAlign: 'right', color: theme.colors.foregroundMuted, fontSize: 10, fontVariant: ["tabular-nums"] }}>
-        {bottom}
+function LiveUsage({ data, theme, dense }: Themed & { data: SyncResult; dense: boolean }) {
+  const snapshot = data.usageSnapshot;
+  return <>
+    {data.inFlight ? <InFlightCard inFlight={data.inFlight} seq={data.summary.turns + 1} theme={theme} />
+      : data.ctx && <CtxBar ctx={data.ctx} theme={theme} />}
+    {snapshot && <View style={{ gap: 8, backgroundColor: theme.colors.surface1, padding: 12, borderRadius: 8 }}>
+      <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: '600' }}>
+        Latest {snapshot.scope === 'session' ? 'session / branch' : 'unknown-scope'} snapshot
       </Text>
-    </View>
-  );
+      <Legend theme={theme} counts={snapshot} dense={dense} exact />
+      <Text style={{ fontSize: 12, color: theme.colors.foregroundMuted }}>
+        {snapshot.reportedCostUsd != null ? `Reported cost ${amount(snapshot.reportedCostUsd)} · ` : ''}
+        Excluded from turn totals{snapshot.observedAt && ` · ${fmtTime(snapshot.observedAt)}`}
+      </Text>
+    </View>}
+  </>;
 }
 
-function RecordRow({ record, theme, dense }: { record: TurnRow; theme: PluginTheme; dense: boolean }) {
-  const cols = turnColumns(dense);
-  const hasUsage = record.input !== null || record.cached !== null || record.output !== null || record.cacheWrite != null;
-  const split = record.costBreakdown;
-  const pct = fmtHitRate(hitRate(record.cached, record.promptTokens, record.minPromptTokens));
-  const cacheCost = split ? fmtCostSmall(split.cacheUsd) : "–";
-  const costDetail = record.pricingWarning ? 'price config' :
-    record.costSource === "override"
-      ? "override"
-      : record.costSource === "openrouter"
-        ? "OR ref"
-        : record.costSource === "builtin"
-          ? "list"
-          : record.cursorUsageMissing ? '' : record.tokenScope !== 'turn' ? 'not turn' : `runtime ${fmtResidual(split?.otherUsd ?? null).trim()}`;
-  const seqWidth = dense ? 20 : 24;
-  return (
-    <View
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: cols.gap,
-        paddingVertical: 6,
-        borderBottomWidth: 1,
-        borderBottomColor: theme.colors.border,
-      }}
-    >
-      <View style={{ flex: 1, minWidth: dense ? 72 : 88 }}>
-        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-          <View style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: statusColor(record.status, theme) }} />
-          <Text
-            style={{ color: theme.colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"], minWidth: seqWidth }}
-          >
-            #{record.seq}
+type SessionProps = Themed & {
+  agentId: string; compact: boolean; title: string; subtitle?: string;
+  initialRange: Range; onBack?(): void; openAgent?(): void;
+};
+
+export function SessionLedger({ theme, agentId, compact, title, subtitle, initialRange, onBack, openAgent }: SessionProps) {
+  const [range, setRange] = useState(initialRange);
+  const history = useLedgerHistory(agentId, { since: useRangeStart(range), limit: PAGE_SIZE });
+  const { live, data, request, invalidated, hasUpdates, error } = history;
+  const { dense, setWidth } = useDenseLayout(compact);
+  const [focus, setFocus] = useState<number | null>(null);
+  const back = useRef<View>(null);
+  useEffect(() => { back.current?.focus(); }, []);
+  const c = theme.colors;
+  const scale = data ? turnScale(data.summary, data.rows) : 0;
+  const keyboard = onBack ? { onKeyDown: (event: { key: string; stopPropagation(): void }) => {
+    if (event.key === 'Escape') { event.stopPropagation(); onBack(); }
+  } } : {};
+  return <View style={{ flex: 1 }} {...keyboard}>
+    <ScrollView style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={e => setWidth(e.nativeEvent.layout.width)}
+      contentContainerStyle={{ width: '100%', maxWidth: 1100, alignSelf: 'center', padding: dense ? 12 : 24, gap: 16 }}>
+      {onBack && <View style={{ ...line, justifyContent: 'space-between' }}>
+        <Button theme={theme} label="All sessions" icon="ArrowLeft" buttonRef={back} onPress={onBack}
+          style={{ borderColor: 'transparent', paddingHorizontal: 2 }} />
+        {openAgent && <Button theme={theme} label="Open agent" icon="ArrowUpRight" onPress={openAgent} />}
+      </View>}
+      <View style={{ ...line, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <View style={{ minWidth: 155, flex: 1, gap: 4 }}>
+          <Text accessibilityRole="header" numberOfLines={2} style={{ color: c.foreground, fontSize: dense ? 19 : 23, fontWeight: '700' }}>
+            {title}
           </Text>
-          <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 12, fontVariant: ["tabular-nums"] }}>
-            {fmtTime(record.endedAt)}
-          </Text>
+          {!!subtitle && <Text numberOfLines={2} style={{ fontSize: 12, color: c.foregroundMuted }}>{subtitle}</Text>}
         </View>
-        <Text
-          numberOfLines={2}
-          style={{
-            color: theme.colors.foregroundMuted,
-            fontSize: 10,
-            fontVariant: ["tabular-nums"],
-            // Align under the time text: dot(7) + gap(6) + seq col + gap(6).
-            paddingLeft: 19 + seqWidth,
-          }}
-        >
-          {fmtDuration(record.durationMs)}
-            {record.cursorUsageMissing ? '' : record.tokenScope !== 'turn' ? ` · ${record.tokenScope} snapshot` : record.usageGap ? ' · gap' : record.incompleteUsage ? ' · incomplete' : ''}
-        </Text>
+        <Ranges theme={theme} dense={dense} range={range} onRange={next => { setRange(next); setFocus(null); }} />
       </View>
-      {hasUsage ? (
-        <>
-          <TurnCell
-            top={fmtTokens(record.input)}
-            bottom={split ? fmtCostSmall(split.inUsd) : "–"}
-            width={cols.in}
-            theme={theme}
-          />
-          <View style={{ gap: 3 }}>
-            <TurnCell
-              top={fmtTokens(record.cached)}
-              bottom={pct ? `${cacheCost}·${pct}` : `${cacheCost}·?`}
-              width={cols.cache}
-              theme={theme}
-            />
-            <TurnCell top={`${fmtTokens(record.cacheWrite ?? null)} write`}
-              bottom={fmtCostSmall(split?.cacheWriteUsd ?? null)} width={cols.cache} theme={theme} />
-          </View>
-          <TurnCell
-            top={fmtTokens(record.output)}
-            bottom={split ? fmtCostSmall(split.outUsd) : "–"}
-            width={cols.out}
-            theme={theme}
-          />
-        </>
-      ) : (
-        <Text
-          style={{
-            color: theme.colors.foregroundMuted,
-            fontSize: 11,
-            fontStyle: "italic",
-            minWidth: cols.in.minWidth + cols.cache.minWidth + cols.out.minWidth + cols.gap * 2,
-            textAlign: "right",
-          }}
-        >
-          {record.cursorUsageMissing ? 'No usage reported by Cursor ACP' : 'usage unavailable'}
-        </Text>
-      )}
-      <TurnCell
-        top={`${record.costSource && record.costSource !== "reported" ? "≈" : ""}${fmtCost(record.effectiveCostUsd) ?? "–"}`}
-        bottom={`${costDetail}${record.partialCost && record.effectiveCostUsd !== null ? ' partial' : ''}`}
-        width={cols.cost}
-        theme={theme}
-      />
-    </View>
-  );
+      <LiveStatus theme={theme} live={live} frozen />
+      {live.data && <LiveUsage data={live.data} theme={theme} dense={dense} />}
+      {error && <Notice theme={theme} warning message={invalidated ? 'History changed. Reload to continue.' : 'Could not load history.'}
+        retry={history.retry} />}
+      {invalidated && !error && <Notice theme={theme} message="Updating saved history…" />}
+      {!data && !error && !live.loading && !live.error && !invalidated && <Notice theme={theme} message="Loading history…" />}
+      {data && <>
+        <SummaryCard theme={theme} dense={dense} summary={data.summary} coverage={data.coverage} session />
+        <View style={{ ...line, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+          <Text accessibilityLiveRegion="polite" style={{ color: c.foreground, fontSize: 16, fontWeight: '600' }}>
+            Saved records <Text style={{ fontSize: 13, color: c.foregroundMuted }}>{data.rows.length} / {data.matchedRows}</Text>
+          </Text>
+          <Button theme={theme} icon="RefreshCw" disabled={request === 'first'} label={
+            request === 'first' ? 'Refreshing…' : hasUpdates ? 'New records · Refresh' : 'Refresh'}
+            onPress={() => { setFocus(null); void history.refresh(); }} />
+        </View>
+        {!!data.rows.length && <View style={{ gap: 6 }}>
+          <Text style={{ fontSize: 12, color: c.foregroundMuted }}>
+            Newest saved first{scale ? ` · Token scale 0 – ${scale.toLocaleString('en-US')}` : ''}
+          </Text>
+          {data.rows.map(({ rowKey, row }, index) => {
+            const date = dayLabel(row.endedAt);
+            const group = index === 0 || date !== dayLabel(data.rows[index - 1].row.endedAt);
+            return <View key={rowKey}>
+              {group && <Text style={{ fontSize: 12, fontWeight: '500', color: c.foregroundMuted,
+                backgroundColor: c.surface1, padding: 9, borderRadius: 6 }}>{date}</Text>}
+              <Turn row={row} theme={theme} scale={scale} dense={dense} focus={index === focus} />
+            </View>;
+          })}
+          {!!data.summary.partialCostTurns && <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>* Partial estimate</Text>}
+        </View>}
+        {data.nextCursor && <Button theme={theme} disabled={!!request || invalidated} style={{ alignSelf: 'center', minHeight: 42 }}
+          label={request === 'more' ? 'Loading…' : `Load earlier records · ${data.matchedRows - data.rows.length} left`}
+          onPress={() => { setFocus(data.rows.length); void history.loadMore(); }} />}
+      </>}
+    </ScrollView>
+  </View>;
 }
 
 export function TokenLedgerPanel({ theme, layout, params: { agentId } }: PluginAgentPanelProps) {
-  const { dense, setWidth } = useDenseLayout(layout.compact);
-  const { data, error } = useLedger(agentId);
-  const pricingWarnings = [...new Set(data?.records.flatMap((record) => record.pricingWarning ? [record.pricingWarning] : []) ?? [])];
-  // Make the panel↔agent binding visible: which session is this ledger for?
-  const agentLabel = useAgent(agentId, (agent) => {
-    const name = agent.title ?? agentId.slice(0, 8);
-    return agent.model ? `${name} · ${agent.model}` : name;
-  });
-
-  const styles = useMemo(
-    () => ({
-      screen: { flex: 1, backgroundColor: theme.colors.surface0 },
-      content: { padding: dense ? 10 : 20, gap: 14 },
-      sectionLabel: {
-        color: theme.colors.foregroundMuted,
-        fontSize: 11,
-        fontWeight: "600" as const,
-        letterSpacing: 0.6,
-        textTransform: "uppercase" as const,
-      },
-      muted: { color: theme.colors.foregroundMuted, fontSize: 13 },
-    }),
-    [theme, dense],
-  );
-
-  return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-    >
-      {error ? <Text style={{ color: theme.colors.statusDanger, fontSize: 13 }}>{String(error)}</Text> : null}
-      {data ? (
-        <>
-          <View style={{ gap: 8 }}>
-            <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
-              <Text style={styles.sectionLabel}>Session</Text>
-              <Text numberOfLines={1} style={{ ...styles.muted, fontSize: 12, flexShrink: 1 }}>
-                {agentLabel ?? agentId.slice(0, 8)}
-              </Text>
-            </View>
-            <SummaryRow summary={data.summary} theme={theme} dense={dense} />
-            <UsageCoverageNote theme={theme} />
-            {pricingWarnings.map((warning) => <Text key={warning} style={{ color: theme.colors.statusWarning, fontSize: 11 }}>{warning}</Text>)}
-            {!data.inFlight && data.ctx ? <CtxBar ctx={data.ctx} theme={theme} /> : null}
-          </View>
-          {data.usageSnapshot ? <View style={{ gap: 6, padding: 12, backgroundColor: theme.colors.surface1, borderRadius: 10 }}>
-            <Text style={{ color: theme.colors.foreground, fontSize: 13, fontWeight: '600' }}>
-              Latest {data.usageSnapshot.scope === 'session' ? 'session / branch' : 'unknown-scope'} snapshot
-            </Text>
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-              {tokensLine(data.usageSnapshot.input, data.usageSnapshot.cached, data.usageSnapshot.output, data.usageSnapshot.cacheWrite)}
-            </Text>
-            {data.usageSnapshot.reportedCostUsd !== null ? <Text style={{ color: theme.colors.foregroundMuted, fontSize: 12 }}>
-              Runtime-reported cost: {fmtCost(data.usageSnapshot.reportedCostUsd)} · not a verified bill
-            </Text> : null}
-            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 11 }}>
-              Not per-turn usage; excluded from totals. Late updates refresh this snapshot, not closed turns.
-              {data.usageSnapshot.observedAt ? ` Observed ${fmtTime(data.usageSnapshot.observedAt)}.` : ''}
-            </Text>
-          </View> : null}
-          {data.inFlight ? <InFlightCard inFlight={data.inFlight} seq={data.summary.turns + 1} theme={theme} /> : null}
-          <View style={{ gap: 2 }}>
-            <TurnTableHeader theme={theme} dense={dense} />
-            {data.records.length === 0 && !data.inFlight ? (
-              <Text style={styles.muted}>
-                No turns recorded yet. Usage is tracked per turn while this plugin is running.
-              </Text>
-            ) : (
-              <>
-                {data.records.map((record) => (
-                  // Keyed by seq, not record.id: ids of records persisted before
-                  // v0.1.x lack the endedAt component and collide across session
-                  // restarts (turnId reuse), which made React render ghost rows.
-                  <RecordRow key={record.seq} record={record} theme={theme} dense={dense} />
-                ))}
-                <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10, paddingTop: 6 }}>
-                  IN is uncached input; it may include unclassified writes. “?” means the cache-rate denominator is unknown.
-                  Session/unknown snapshots are observations at settlement, not final turn totals.
-                </Text>
-                {data.records.some((record) => fmtResidual(record.costBreakdown?.otherUsd ?? null).trim() !== "") ? (
-                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10, paddingTop: 6 }}>
-                    ± under COST: runtime-reported cost minus known component estimates. A residual does not identify missing tokens or actual charges.
-                  </Text>
-                ) : null}
-                {data.records.some((record) => record.costSource && record.costSource !== "reported") ? (
-                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10, paddingTop: 4 }}>
-                    ≈ estimated: override = local pricing.json · OR ref = OpenRouter reference · list = built-in prices.
-                  </Text>
-                ) : null}
-                {data.records.some((record) => record.usageGap) ? (
-                  <Text style={{ color: theme.colors.foregroundMuted, fontSize: 10, paddingTop: 4 }}>
-                    gap: connection interrupted; usage may be incomplete. A missing turn outcome is recorded as unknown.
-                  </Text>
-                ) : null}
-              </>
-            )}
-          </View>
-        </>
-      ) : (
-        <Text style={styles.muted}>Loading…</Text>
-      )}
-    </ScrollView>
-  );
+  const agent = useAgent(agentId);
+  return <SessionLedger key={agentId} theme={theme} compact={layout.compact} agentId={agentId}
+    title={agent?.title || agentId.slice(0, 8)} subtitle={[agent?.provider, agent?.model].filter(Boolean).join(' · ')}
+    initialRange="all" />;
 }

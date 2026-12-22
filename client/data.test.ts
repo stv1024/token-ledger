@@ -8,6 +8,7 @@ import type {
 } from '../shared/ledger.ts';
 import { createHistory, hasUpdates } from './history.ts';
 import { bindFeed, liveQuery, mergeLive, type LiveState } from './live.ts';
+import { PAGE_SIZE, turnScale } from './metrics.ts';
 
 const filters = { agentId: 'demo', since: '2026-01-01T00:00:00Z', until: '2026-02-01T00:00:00Z' };
 const query = { ...filters, limit: 1 };
@@ -37,6 +38,18 @@ function page(snapshot = 'a', seq = 4, pricingRevision = 'price'): HistoryPage {
     nextCursor: seq === 4 ? 'older' : null,
   };
 }
+
+test('the frozen scale fits a larger unseen turn and ignores session snapshots', () => {
+  const rows = Array.from({ length: PAGE_SIZE }, (_, i) => ({
+    rowKey: String(i), row: { ...row(i + 1), input: 5, tokenScope: 'turn' as const },
+  }));
+  const total = { ...summary(PAGE_SIZE + 1), input: PAGE_SIZE * 5 + 100 };
+  assert.equal(turnScale(total, rows), 100);
+  assert.equal(turnScale(total, [...rows, { rowKey: 'large', row: { ...row(20), tokenScope: 'turn', input: 100 } }]), 100);
+  assert.equal(turnScale({ ...total, input: 5 }, [
+    rows[0], { rowKey: 'excluded', row: { ...row(2), tokenScope: 'session', input: 500 } },
+  ]), 5);
+});
 function totals({ snapshot = 'a' }: HistorySummaryQuery, pricingRevision = 'price'): HistorySummary {
   return { snapshot, pricingRevision, coverage, matchedRows: 2, summary: summary(2) };
 }

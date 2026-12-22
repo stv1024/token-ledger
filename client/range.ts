@@ -5,8 +5,8 @@ export const RANGES = ["today", "7d", "30d", "all"] as const;
 export type Range = (typeof RANGES)[number];
 export const RANGE_LABELS: Record<Range, string> = {
   today: "Today",
-  "7d": "Last 7 days",
-  "30d": "Last 30 days",
+  "7d": "7 days",
+  "30d": "30 days",
   all: "All time",
 };
 const RANGE_DAYS: Record<Exclude<Range, "all">, number> = { today: 1, "7d": 7, "30d": 30 };
