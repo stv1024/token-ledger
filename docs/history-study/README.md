@@ -1,6 +1,6 @@
 # Local history and pagination study
 
-Decision proposal for TokenLedger 0.12, against `d0504aa`. This directory is a standalone experiment. It changes no plugin entry point, storage policy or RPC.
+This study describes the original experiment against `d0504aa`. See the [production implementation](implementation.md) for the current RPCs, migration, rollback and measurements.
 
 **Keep v1 JSONL as the source of truth and index byte positions in memory (B).** On 100,000 synthetic rows this used 12.81 MiB of additional JS heap versus 74.68 MiB for cached enriched rows (A). A was faster for paging. B still read a scattered 50-row page in 0.3832 ms at p95 with warm filesystem caches. Both rebuild the index on restart. Neither bounds disk use or makes startup constant-time.
 
@@ -21,7 +21,7 @@ The test and benchmark create fresh directories under this directory, set an iso
 - [Generator](fixture.mjs) creates 100,000 v1 rows (40,108,018 bytes), one 247-turn agent with one session among 101 other agents. Its rows occur every 400 records through row 98,800. Turn IDs repeat, timestamps tie and go backwards, and text includes multibyte UTF-8. The output count encodes the expected ordinal. Synthetic costs exercise rounding.
 - [Index](history.mjs) streams the same JSONL in both modes. Each builds per-agent arrays, a record ID lookup for replay and current per-agent totals. A also retains every enriched row. B reads selected rows by position, validates and enriches again. Both call the repository's `TurnRecordSchema`, `enrichTurn`, `summaryFromRows` and `addSummary`. Neither runs the existing store's automatic trim.
 - [Runner](bench.mjs) alternates A/B, B/A, A/B. Each trial uses one fresh process for loading and appending and another for [restart verification](worker.mjs). The two processes share only synthetic files. Index construction includes parsing, validation, enrichment and totals. It excludes seed generation, imports, process launch and explicit GC.
-- [Fault tests](history.test.mjs) exercise small adversarial files separately. The retention control invokes the unmodified store. The replay tests use the real journal reader and writer with synthetic pending records and a simulated drain into each candidate.
+- [Fault tests](history.test.mjs) exercise small adversarial files separately. The retention control now checks the production store above the former trim threshold. The table below records the original baseline. The replay tests use the real journal reader and writer with synthetic pending records and a simulated drain into each candidate.
 
 ## Measurements
 

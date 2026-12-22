@@ -44,7 +44,7 @@ Per-turn LLM token usage and cost for [Paseo](https://paseo.sh) agents — an ag
 
 TokenLedger requires **Paseo 0.16.0 or newer**, on both the daemon and the app, without an upper version limit. It uses plugin subscriptions (`defineSubscription` and `useSubscription`) that Paseo 0.16 added, the `addHook` lifecycle hooks from 0.15, and the agent panel and UI imports that replace APIs Paseo removes in April 2027. The verified host is **0.16.1**; allowing newer versions is not a claim that every future release has been tested. SDK development dependencies are pinned to 0.16.1, with CI checks against 0.16.0, the pin, and the latest published SDK. See the [compatibility policy and verification notes](docs/compatibility.md).
 
-Paseo 0.11–0.14 users should stay on `v0.8.5`; Paseo 0.9.1–0.10.x users on `v0.6.3`; Paseo 0.8 users on `v0.5.1`; Paseo 0.7 users on `v0.3.1`. Existing `ledger.jsonl` records remain readable; no migration or deletion is required. See the [v0.6.0 release notes](docs/releases/v0.6.0.md) for the 0.9.1 migration details.
+Paseo 0.11–0.14 users should stay on `v0.8.5`; Paseo 0.9.1–0.10.x users on `v0.6.3`; Paseo 0.8 users on `v0.5.1`; Paseo 0.7 users on `v0.3.1`. The current build copies existing `ledger.jsonl` records automatically and leaves the original file in place. See the [v0.6.0 release notes](docs/releases/v0.6.0.md) for the 0.9.1 migration details.
 
 The v0.8.0 accounting fixes were also exercised on Paseo 0.11.2. After updating, reload/reopen the client so it uses the new nullable summary fields, scope metadata and pricing warnings. Existing JSONL records are reinterpreted on read, not rewritten. The screenshots above use synthetic data on an isolated host.
 
@@ -163,10 +163,10 @@ Built-in Claude rates were checked against [Anthropic's pricing table](https://p
 ## Data & privacy
 
 - Records only usage metadata: timestamps, agent ID, provider, model, token counts, cost, status, duration, quality. **Never** prompts, responses, tool arguments, file paths, or credentials.
-- `tracker-state.json` is a separate atomic checkpoint containing open-turn observations and pending ledger writes. Stable IDs make recovery appends idempotent.
+- `tracker-state.json` is a separate atomic checkpoint containing open-turn observations and pending ledger writes. Recovery compares the ID and parsed v1 payload before appending a pending record.
 - Timeline summaries are a view of newly settled turns, not the authoritative history: Paseo keeps plugin timeline entries in daemon memory. No old entries are backfilled on restart, because appending would place them at the end and change activity ordering.
-- Stored locally as JSON Lines at `~/.paseo/plugins/token-ledger/ledger.jsonl` (respects `PASEO_HOME`).
-- Retention: the most recent 2,000 turns; older records are trimmed with an atomic rewrite.
+- The daemon stores v1 JSON Lines in `~/.paseo/plugins/token-ledger/history-v1/turns.jsonl` (respects `PASEO_HOME`). There is no automatic count limit. Allow disk space for the initial copy and future appends.
+- Earlier versions may already have trimmed history. Observed dates describe only the records still available. Back up the entire plugin data directory before a downgrade. If an old version changes `ledger.jsonl`, tracking will stop on upgrade until the two histories are reconciled. See [retention and rollback](docs/history-study/implementation.md).
 - When OpenRouter reference prices are enabled, the plugin reads the public model-price catalog and caches it for 24 hours. No usage data is sent. History does not sync between machines.
 
 ## Limitations
