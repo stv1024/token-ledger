@@ -134,6 +134,63 @@ export const SummarySchema = z.object({
 });
 export type Summary = z.infer<typeof SummarySchema>;
 
+const count = z.number().int().nonnegative();
+/** Committed observations for the agent (or whole ledger), before time filters. */
+export const HistoryCoverageSchema = z.object({
+  validRows: count,
+  minEndedAt: z.string().nullable(),
+  maxEndedAt: z.string().nullable(),
+  undatedRows: count,
+  usageGapRows: count,
+  invalidLinesGlobal: count,
+  repeatedIdsGlobal: count,
+  priorHistory: z.enum(['new', 'unknown', 'trimmed']),
+  lastTrim: z.object({
+    previousGeneration: z.string(), removedEndExclusive: count, removedRows: count,
+    removedMinEndedAt: z.string().nullable(), removedMaxEndedAt: z.string().nullable(),
+    firstRetainedOffset: count.nullable(),
+  }).nullable(),
+});
+export type HistoryCoverage = z.infer<typeof HistoryCoverageSchema>;
+
+const HistoryQuery = z.object({
+  agentId: z.string().optional(),
+  /** UTC instants, inclusive lower and exclusive upper bound. */
+  since: z.iso.datetime().optional(),
+  until: z.iso.datetime().optional(),
+});
+const token = z.string().min(1).max(2048);
+const HistoryPageInput = HistoryQuery.extend({
+  agentId: z.string(), limit: z.number().int().min(1).max(200).optional(), cursor: token.optional(),
+});
+const HistorySummaryInput = HistoryQuery.extend({ snapshot: token.optional() });
+const HistoryResult = z.object({
+  snapshot: token, coverage: HistoryCoverageSchema, pricingRevision: z.string(),
+});
+const HistoryPageOutput = HistoryResult.extend({
+  rows: z.array(z.object({ rowKey: z.string(), row: TurnRowSchema })),
+  nextCursor: token.nullable(),
+});
+const HistorySummaryOutput = HistoryResult.extend({ summary: SummarySchema, matchedRows: count });
+export type HistoryPageQuery = z.infer<typeof HistoryPageInput>;
+export type HistorySummaryQuery = z.infer<typeof HistorySummaryInput>;
+export type HistoryPage = z.infer<typeof HistoryPageOutput>;
+export type HistorySummary = z.infer<typeof HistorySummaryOutput>;
+export const ledgerHistoryPage = defineRpc({
+  name: 'ledger.history.page', input: HistoryPageInput, output: HistoryPageOutput,
+});
+export const ledgerHistorySummary = defineRpc({
+  name: 'ledger.history.summary', input: HistorySummaryInput, output: HistorySummaryOutput,
+});
+
+/** Live totals include pending turns. History pages and coverage exclude them. */
+const LiveHistorySchema = z.object({
+  status: z.enum(['loading', 'ready', 'write_failed']),
+  pendingRows: count,
+  coverage: HistoryCoverageSchema.nullable(),
+  pricingRevision: z.string().nullable(),
+});
+
 export const CtxSchema = z.object({
   used: z.number(),
   max: z.number(),
@@ -156,6 +213,7 @@ const SyncInputSchema = z.object({
 });
 
 const SyncOutputSchema = z.object({
+  history: LiveHistorySchema.optional(),
   recordsRevision: z.string(),
   inFlight: InFlightSchema.nullable(),
   records: z.array(TurnRowSchema),
@@ -207,6 +265,7 @@ const OverviewInputSchema = z.object({
 });
 
 const OverviewOutputSchema = z.object({
+  history: LiveHistorySchema.optional(),
   groups: z.array(OverviewGroupSchema),
   totals: SummarySchema,
 });
