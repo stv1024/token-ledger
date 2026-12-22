@@ -24,7 +24,6 @@ test('reads include closed turns that are not on disk yet, without counting them
     const stored = readModel([record]);
     assert.equal(stored.groups.get('a')?.summary.turns, 1);
     assert.notEqual(stored.revision, staged.revision);
-    await store.loadStore();
     assert.equal(readModel().revision, stored.revision);
   } finally {
     if (previousHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previousHome;

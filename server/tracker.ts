@@ -55,7 +55,11 @@ function checkpoint(): void {
   if (stopped || checkpointTimer) return;
   checkpointTimer = setTimeout(() => {
     checkpointTimer = null;
-    void saveCheckpoint().catch((error) => console.error("token-ledger: checkpoint failed", error));
+    void saveCheckpoint().catch((error) => {
+      writeFailed = true;
+      notifyLedgerFeed();
+      console.error("token-ledger: checkpoint failed", error);
+    });
   }, 250);
 }
 function saveCheckpoint(): Promise<void> {
@@ -90,7 +94,7 @@ function moveToRetired(agentId: string): void {
 async function drainRecords(): Promise<void> {
   if (!journalLoaded) return;
   // Write-ahead: a crash between append and checkpoint can safely retry the
-  // same immutable record ID. Failed appends remain pending for the next drain.
+  // same immutable v1 payload. Failed appends remain pending for the next drain.
   const batch = [...pendingRecords];
   try {
     await saveCheckpoint();
@@ -241,8 +245,8 @@ export function ensureTracker(paseo: PaseoApi): Promise<void> {
   agentCatalog?.ensure();
   startPromise ??= (async () => {
     await ensurePricing();
-    await loadStore();
     const journal = await loadJournal();
+    await loadStore(!!journal.history);
     const index = historyIndex();
     if (journal.history && (journal.history.generation !== index.meta.generation || journal.history.end > index.end))
       throw new Error('History generation does not match the saved checkpoint');
@@ -271,6 +275,7 @@ export function ensureTracker(paseo: PaseoApi): Promise<void> {
     if (stopped) return;
     journalLoaded = true;
     if (pendingRecords.size) scheduleDrain();
+    else checkpoint();
     const bump = (id: string) => agentRevisions.set(id, (agentRevisions.get(id) ?? 0) + 1);
     subscriptions = new TimelineSubscriptions(paseo, {
       event: (event) => {
@@ -370,12 +375,15 @@ export function stopTracker(): Promise<void> {
     if (checkpointTimer) clearTimeout(checkpointTimer);
     for (const pending of [...terminalTimers.values()]) { clearTimeout(pending.timer); pending.settle(); }
     await persistence.catch(() => undefined);
-    await drainRecords();
-    await flushStore();
-    await agentCatalog?.release();
-    agentCatalog = null;
-    await subscriptions?.dispose();
-    await catalog.dispose();
+    try {
+      await drainRecords();
+      await flushStore();
+    } finally {
+      await agentCatalog?.release();
+      agentCatalog = null;
+      await subscriptions?.dispose();
+      await catalog.dispose();
+    }
     // Timeline rows are optional; the ledger already has these records.
     await Promise.race([publisher.flush(), new Promise((resolve) => setTimeout(resolve, 250).unref())]);
   })();
@@ -544,10 +552,13 @@ export function serveSync(
   context: FeedContext<SyncResult>,
   timing?: FeedTiming,
 ): Promise<void> {
-  let knownRecordsRevision: string | undefined;
+  let previous: SyncResult | undefined;
   return runFeed(context, async () => {
-    const result = await handleSync({ ...input, knownRecordsRevision }, context);
-    knownRecordsRevision = result.recordsRevision;
+    const result = await handleSync({ ...input, knownRecordsRevision: previous?.recordsRevision }, context);
+    if (result.history?.status === 'loading' && previous) {
+      return { ...result, recordsRevision: previous.recordsRevision, summary: previous.summary };
+    }
+    previous = { ...result, records: [] };
     return result;
   }, timing ?? feedCadence());
 }
@@ -565,7 +576,13 @@ export function serveOverview(
   context: FeedContext<OverviewResult>,
   timing?: FeedTiming,
 ): Promise<void> {
-  return runFeed(context, () => handleOverview(input, context), timing ?? feedCadence());
+  let previous: OverviewResult | undefined;
+  return runFeed(context, async () => {
+    const result = await handleOverview(input, context);
+    if (result.history?.status === 'loading' && previous) return { ...previous, history: result.history };
+    previous = result;
+    return result;
+  }, timing ?? feedCadence());
 }
 
 export async function handleEnsure(_input: object, context: { paseo: PaseoApi }): Promise<{ tracking: boolean }> {

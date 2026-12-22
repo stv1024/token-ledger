@@ -23,7 +23,7 @@ function snapshot(query: HistorySummaryQuery, cursor?: string) {
   const encode = (end: number, before?: number) => {
     const body = JSON.stringify([1, end, before]);
     const signature = createHmac('sha256', secret)
-      .update(JSON.stringify([generation, revision, query.agentId, range.since, range.until, body]))
+      .update(JSON.stringify([generation, String(index.inode), revision, query.agentId, range.since, range.until, body]))
       .digest('base64url');
     return Buffer.from(body).toString('base64url') + '.' + signature;
   };

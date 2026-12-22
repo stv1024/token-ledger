@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { TurnRecordSchema, type Summary, type TurnRecord } from '../shared/ledger.ts';
 import type { Location, Manifest } from './history-file.ts';
-import { enrichTurn, interpretation } from './pricing.ts';
-import { addRow, contribution, EMPTY_SUMMARY, type Contribution } from './summary.ts';
+import { enrichTurn, interpretation, pricingRevision } from './pricing.ts';
+import { Contributions, EMPTY_SUMMARY } from './summary.ts';
 
 export type Position = Location & { time: number; gap: boolean; key: string };
 export type Range = { since?: number; until?: number };
@@ -67,18 +67,19 @@ export class AgentIndex {
 }
 
 export class AgentTotals {
-  private rows: Contribution[] = [];
+  private rows = new Contributions();
+  get length() { return this.rows.length; }
   private total = { ...EMPTY_SUMMARY };
   // Most live ranges are stable local midnights. Extend hot ranges on each append.
   private ranges = new Map<string, { range: Range; value: Summary }>();
 
   add(record: TurnRecord) {
-    const row = contribution(enrichTurn(record, this.rows.length + 1));
-    this.rows.push(row);
-    addRow(this.total, row);
+    const i = this.rows.length;
+    this.rows.push(enrichTurn(record, i + 1));
+    this.rows.addTo(this.total, i);
     if (this.ranges.size) {
       const time = Date.parse(record.endedAt);
-      for (const { range, value } of this.ranges.values()) if (matches(time, range)) addRow(value, row);
+      for (const { range, value } of this.ranges.values()) if (matches(time, range)) this.rows.addTo(value, i);
     }
   }
 
@@ -90,7 +91,7 @@ export class AgentTotals {
     if (hit) return { ...hit.value };
     const value = { ...EMPTY_SUMMARY };
     for (let i = 0; i < count; i++) {
-      if (matches(index.positions[i].time, range)) addRow(value, this.rows[i]);
+      if (matches(index.positions[i].time, range)) this.rows.addTo(value, i);
     }
     if (current) {
       if (this.ranges.size >= 8) this.ranges.delete(this.ranges.keys().next().value!);
@@ -102,6 +103,9 @@ export class AgentTotals {
 
 export class Totals {
   revision = interpretation();
+  private source = pricingRevision();
+  // The content fingerprint alone cannot detect A -> B -> A during a scan.
+  isCurrent() { return this.source === pricingRevision(); }
   agents = new Map<string, AgentTotals>();
   add(record: TurnRecord) {
     let group = this.agents.get(record.agentId);
@@ -112,6 +116,7 @@ export class Totals {
 
 export class HistoryIndex {
   meta: Manifest;
+  inode: bigint;
   end = 0;
   needsLF = false;
   agents = new Map<string, AgentIndex>();
@@ -122,7 +127,7 @@ export class HistoryIndex {
   // Fixed-size raw tail for live reads. Older positions remain available on disk.
   private tail = new Map<number, TurnRecord>();
 
-  constructor(meta: Manifest) { this.meta = meta; }
+  constructor(meta: Manifest, inode: bigint) { this.meta = meta; this.inode = inode; }
 
   candidates(id: string) {
     const hit = this.ids.get(id);

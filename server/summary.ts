@@ -45,51 +45,65 @@ export function addSummary(totals: Summary, summary: Summary): void {
   totals.unknownPromptTurns = (totals.unknownPromptTurns ?? 0) + (summary.unknownPromptTurns ?? 0);
 }
 
-/** Only aggregation inputs survive indexing. Never retain request arrays or breakdowns. */
-export type Contribution = Pick<TurnRow, 'input' | 'cached' | 'cacheWrite' | 'output' | 'costUsd' |
-  'effectiveCostUsd' | 'costSource' | 'partialCost' | 'promptTokens' | 'minPromptTokens' |
-  'incompleteUsage' | 'pricingWarning' | 'tokenScope'>;
+// Dense numeric columns in append order. NaN represents missing data, never zero.
+// Only the prompt denominator and its kind matter once pricing has run.
+const INCOMPLETE = 1, WARNING = 2, SNAPSHOT = 4, ESTIMATE = 8, PARTIAL = 16, FLOOR = 32;
+const WIDTH = 8;
+export class Contributions {
+  private values: number[] = [];
+  get length() { return this.values.length / WIDTH; }
 
-export function contribution(row: TurnRow): Contribution {
-  const { input, cached, cacheWrite, output, costUsd, effectiveCostUsd, costSource, partialCost,
-    promptTokens, minPromptTokens, incompleteUsage, pricingWarning, tokenScope } = row;
-  return { input, cached, cacheWrite, output, costUsd, effectiveCostUsd, costSource, partialCost,
-    promptTokens, minPromptTokens, incompleteUsage, pricingWarning, tokenScope };
+  push(row: TurnRow) {
+    const flags = (row.incompleteUsage ? INCOMPLETE : 0) | (row.pricingWarning ? WARNING : 0) |
+      (row.tokenScope !== 'turn' ? SNAPSHOT : 0) | (row.costSource !== 'reported' ? ESTIMATE : 0) |
+      (row.partialCost ? PARTIAL : 0) | (row.promptTokens === null ? FLOOR : 0);
+    this.values.push(flags, row.input ?? NaN, row.cached ?? NaN, row.cacheWrite ?? NaN,
+      row.output ?? NaN, row.costUsd ?? NaN, row.effectiveCostUsd ?? NaN,
+      row.promptTokens ?? row.minPromptTokens ?? NaN);
+  }
+
+  addTo(summary: Summary, ordinal: number) {
+    const i = ordinal * WIDTH;
+    const v = this.values;
+    const flags = v[i];
+    summary.turns++;
+    if (flags & INCOMPLETE) summary.incompleteTurns++;
+    if (flags & WARNING) summary.pricingWarningTurns++;
+    if (flags & SNAPSHOT) {
+      summary.unmeasuredTurns++;
+      summary.unpricedTurns++;
+      summary.unknownPromptTurns!++;
+      return;
+    }
+    const input = v[i + 1], cached = v[i + 2], write = v[i + 3], output = v[i + 4];
+    const cost = v[i + 5], effective = v[i + 6], denominator = v[i + 7];
+    if (denominator > 0 && cached <= denominator) {
+      if (flags & FLOOR) {
+        summary.promptFloorTokens = (summary.promptFloorTokens ?? 0) + denominator;
+        summary.promptFloorCached = (summary.promptFloorCached ?? 0) + cached;
+      } else {
+        summary.promptTokens = (summary.promptTokens ?? 0) + denominator;
+        summary.promptCached = (summary.promptCached ?? 0) + cached;
+      }
+    } else summary.unknownPromptTurns!++;
+    if (!Number.isNaN(input)) summary.input = (summary.input ?? 0) + input;
+    if (!Number.isNaN(cached)) summary.cached = (summary.cached ?? 0) + cached;
+    if (!Number.isNaN(write)) summary.cacheWrite = (summary.cacheWrite ?? 0) + write;
+    if (!Number.isNaN(output)) summary.output = (summary.output ?? 0) + output;
+    if (!Number.isNaN(cost)) summary.costUsd = (summary.costUsd ?? 0) + cost;
+    if (Number.isNaN(effective)) summary.unpricedTurns++;
+    else {
+      summary.effectiveCostUsd = (summary.effectiveCostUsd ?? 0) + effective;
+      if (flags & ESTIMATE) summary.estimatedTurns++;
+      if (flags & PARTIAL) summary.partialCostTurns++;
+    }
+  }
 }
 
-export function addRow(summary: Summary, row: Contribution) {
-  summary.turns += 1;
-  if (row.incompleteUsage) summary.incompleteTurns += 1;
-  if (row.pricingWarning) summary.pricingWarningTurns += 1;
-  if (row.tokenScope !== 'turn') {
-    summary.unmeasuredTurns += 1;
-    summary.unpricedTurns += 1;
-    summary.unknownPromptTurns! += 1;
-    return;
-  }
-  // A missing cache write is unknown, not zero: such turns only give a prompt floor, kept apart.
-  const floor = row.minPromptTokens ?? null;
-  if (row.promptTokens !== null && row.promptTokens > 0 && row.cached !== null && row.cached <= row.promptTokens) {
-    summary.promptTokens = (summary.promptTokens ?? 0) + row.promptTokens;
-    summary.promptCached = (summary.promptCached ?? 0) + row.cached;
-  } else if (row.promptTokens === null && floor !== null && floor > 0 && row.cached !== null && row.cached <= floor) {
-    summary.promptFloorTokens = (summary.promptFloorTokens ?? 0) + floor;
-    summary.promptFloorCached = (summary.promptFloorCached ?? 0) + row.cached;
-  } else {
-    summary.unknownPromptTurns! += 1;
-  }
-  if (row.input !== null) summary.input = (summary.input ?? 0) + row.input;
-  if (row.cached !== null) summary.cached = (summary.cached ?? 0) + row.cached;
-  if (row.cacheWrite != null) summary.cacheWrite = (summary.cacheWrite ?? 0) + row.cacheWrite;
-  if (row.output !== null) summary.output = (summary.output ?? 0) + row.output;
-  if (row.costUsd !== null) summary.costUsd = (summary.costUsd ?? 0) + row.costUsd;
-  if (row.effectiveCostUsd !== null) {
-    summary.effectiveCostUsd = (summary.effectiveCostUsd ?? 0) + row.effectiveCostUsd;
-    if (row.costSource !== "reported") summary.estimatedTurns += 1;
-    if (row.partialCost) summary.partialCostTurns += 1;
-  } else {
-    summary.unpricedTurns += 1;
-  }
+export function addRow(summary: Summary, row: TurnRow) {
+  const single = new Contributions();
+  single.push(row);
+  single.addTo(summary, 0);
 }
 
 /** Round only a copy of the finished group. Sub-cent appends accumulate at full precision. */

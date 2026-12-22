@@ -41,7 +41,7 @@ async function fingerprint(path: string) {
 }
 
 /** Only the final directory is authoritative. An interrupted staging copy is inert. */
-export async function openGeneration<T>(build: (path: string, meta: Manifest) => Promise<T>) {
+export async function openGeneration<T>(build: (path: string, meta: Manifest) => Promise<T>, requireExisting = false) {
   const original = await fingerprint(legacy);
   if (await exists(directory)) {
     const meta = manifest.parse(JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8')));
@@ -49,6 +49,7 @@ export async function openGeneration<T>(build: (path: string, meta: Manifest) =>
     if ((await stat(dataFilePath())).size < meta.initialBytes) throw new Error('Truncated history generation');
     return build(dataFilePath(), meta);
   }
+  if (requireExisting) throw new Error('Missing checkpointed history generation');
   await mkdir(dataDir, { recursive: true });
   const stage = await mkdtemp(join(dataDir, '.history-stage-'));
   const path = file(stage);
@@ -107,11 +108,12 @@ export async function scan(path: string, start: number, end: number, visit: Visi
   } finally { await handle.close(); }
 }
 
-export async function readPositions(positions: readonly Location[]): Promise<TurnRecord[]> {
+export async function readPositions(positions: readonly Location[], inode: bigint): Promise<TurnRecord[]> {
   if (!positions.length) return [];
   const handle = await open(dataFilePath(), 'r');
   const rows: TurnRecord[] = [];
   try {
+    if ((await handle.stat({ bigint: true })).ino !== inode) throw new Error('History file replaced');
     for (let i = 0; i < positions.length; i += 16) {
       const batch = positions.slice(i, i + 16);
       rows.push(...await Promise.all(batch.map(async ({ offset, length }) => {

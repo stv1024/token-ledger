@@ -2,7 +2,6 @@ import { open, stat } from 'node:fs/promises';
 import { TurnRecordSchema, type TurnRecord } from '../shared/ledger.ts';
 import { HistoryIndex, Totals, writeKey, type Position } from './history-index.ts';
 import { dataFilePath, openGeneration, readPositions, scan } from './history-file.ts';
-import { interpretation } from './pricing.ts';
 import { notifyLedgerFeed } from './feed.ts';
 
 export { dataFilePath };
@@ -17,13 +16,14 @@ export function historyIndex() {
 }
 export function lastRecordForAgent(id: string) { return current?.agents.get(id)?.last ?? null; }
 
-export function loadStore(): Promise<void> {
+export function loadStore(requireExisting = false): Promise<void> {
   loading ??= openGeneration(async (path, meta) => {
-    const index = new HistoryIndex(meta);
-    index.end = (await stat(path)).size;
+    const file = await stat(path, { bigint: true });
+    const index = new HistoryIndex(meta, file.ino);
+    index.end = Number(file.size);
     index.needsLF = await scan(path, 0, index.end, (row, offset, length) => index.add(row, offset, length));
     return index;
-  }).then(index => { current = index; }).catch(error => { loading = undefined; throw error; });
+  }, requireExisting).then(index => { current = index; }).catch(error => { loading = undefined; throw error; });
   return loading;
 }
 
@@ -31,7 +31,7 @@ export function loadStore(): Promise<void> {
 export async function prepareTotals(): Promise<void> {
   await loadStore();
   const index = historyIndex();
-  while (index.totals.revision !== interpretation()) {
+  while (!index.totals.isCurrent()) {
     rebuilding ??= (async () => {
       const next = new Totals();
       let from = 0;
@@ -39,7 +39,10 @@ export async function prepareTotals(): Promise<void> {
         const end = index.end;
         await scan(dataFilePath(), from, end, record => { if (record) next.add(record); });
         from = end;
-        if (next.revision !== interpretation()) return;
+        if (!next.isCurrent()) return;
+      }
+      for (const [id, agent] of index.agents) {
+        if (next.agents.get(id)?.length !== agent.positions.length) throw new Error('History changed while repricing');
       }
       index.totals = next;
       notifyLedgerFeed();
@@ -48,16 +51,22 @@ export async function prepareTotals(): Promise<void> {
   }
 }
 
+// A quiet agent's head can be scattered far outside the append tail.
+const liveCache = new Map<number, TurnRecord>();
 export async function indexedRecords(positions: Position[], live = false) {
   const index = historyIndex();
-  const rows = positions.map(p => live ? index.recent(p.offset) : undefined);
+  const rows = positions.map(p => live ? index.recent(p.offset) ?? liveCache.get(p.offset) : undefined);
   const missing = positions.filter((_, i) => !rows[i]);
-  const disk = await readPositions(missing);
+  const disk = await readPositions(missing, index.inode);
   let i = 0;
   return positions.map((p, j) => {
     if (rows[j]) return rows[j];
     const row = disk[i++];
     if (writeKey(row) !== p.key) throw new Error('Indexed history changed');
+    if (live) {
+      if (liveCache.size >= 1024) liveCache.delete(liveCache.keys().next().value!);
+      liveCache.set(p.offset, row);
+    }
     return row;
   });
 }
@@ -88,7 +97,9 @@ async function append(record: TurnRecord) {
   // whole line, a prefix, or nothing. Inspect only that tail before retrying.
   const handle = await open(dataFilePath(), 'r+');
   try {
-    const { size } = await handle.stat();
+    const file = await handle.stat({ bigint: true });
+    if (file.ino !== index.inode) throw new Error('History file replaced');
+    const size = Number(file.size);
     if (size < index.end || (!uncertain && size !== index.end)) throw new Error('Unexpected history size');
     if (size > index.end) await recoverTail(index, size);
     uncertain = false;
