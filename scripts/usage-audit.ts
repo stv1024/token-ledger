@@ -73,6 +73,7 @@ export async function audit(args: string[]) {
   const before = await stat(ledger, { bigint: true });
   const groups = new Map<string, Target[]>();
   const prior = new Map<string, TurnRecord>();
+  const awaitingRetry = new Map<string, Target>();
   const owners = new Map<string, string>();
   const ambiguous = new Set<string>();
   const reasons: Record<string, number> = {};
@@ -85,6 +86,13 @@ export async function audit(args: string[]) {
     if (active?.changes.has(offset)) offsets.set(offset, fingerprint(record));
     const session = record.sessionId;
     const owner = record.agentId;
+    // Check the next settled turn even when it falls outside the selected
+    // dates or lost its session metadata during a retry.
+    const canceled = awaitingRetry.get(owner);
+    if (canceled) {
+      canceled.next = record;
+      awaitingRetry.delete(owner);
+    }
     if (session) {
       if (owners.has(session) && owners.get(session) !== owner) ambiguous.add(session);
       owners.set(session, owner);
@@ -99,7 +107,9 @@ export async function audit(args: string[]) {
     if (!session) { count('missingSession'); return; }
     if (tokenScope(record) !== (mode === 'session' ? 'session' : 'turn')) { count('unknownScope'); return; }
     const targets = groups.get(session) ?? [];
-    targets.push({ record, offset, key: fingerprint(record), previous });
+    const target = { record, offset, key: fingerprint(record), previous };
+    targets.push(target);
+    if (mode === 'request' && record.status === 'canceled') awaitingRetry.set(owner, target);
     groups.set(session, targets);
   });
   for (const [offset, change] of active?.changes ?? []) {

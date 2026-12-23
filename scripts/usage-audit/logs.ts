@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { fields, type Counts, type Correction } from '../../server/corrections.ts';
 import type { TurnRecord } from '../../shared/ledger.ts';
 
-export type Target = { record: TurnRecord; previous?: TurnRecord; offset: number; key: string };
+export type Target = { record: TurnRecord; previous?: TurnRecord; next?: TurnRecord; offset: number; key: string };
 export type Finding = { reason: string; change?: Correction; reference?: string };
 
 export async function locate(roots: string[], sessions: Set<string>) {

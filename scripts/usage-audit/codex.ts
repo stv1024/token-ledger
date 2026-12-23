@@ -77,7 +77,7 @@ async function parse(path: string, session: string) {
 export async function codex(path: string, session: string, targets: Target[]): Promise<Finding[]> {
   const { windows, openAI } = await parse(path, session);
   const used = new Set<string>();
-  return targets.map(({ record, key, offset }) => {
+  return targets.map(({ record, next: retry, key, offset }) => {
     const times = bounds(record);
     if (!times || !record.model) return { reason: 'missingBoundary' };
     // Timing only selects candidates. Identity, outcome, model, request order,
@@ -103,6 +103,12 @@ export async function codex(path: string, session: string, targets: Target[]): P
     }
     const tail = w.requests[cursor];
     if (tail && (!w.canceled || cursor + 1 !== w.requests.length)) return { reason: 'unexpectedRequests' };
+    // An untagged late snapshot may already have been attributed to the retry.
+    // Never add that observation twice or move it without independent evidence.
+    if (tail && retry && (retry.requests?.length ? retry.requests : [retry]).some(r =>
+      r.input === tail.input && r.cached === tail.cached && r.output === tail.output)) {
+      return { reason: 'possibleReplay' };
+    }
     if (!w.requests.length) return { reason: 'noUsage' };
     const change: Correction = tail ? { kind: 'cancel', offset, key, writes, tail }
       : { kind: 'cache', offset, key, writes };

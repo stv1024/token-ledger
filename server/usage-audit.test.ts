@@ -224,3 +224,20 @@ test('unsafe native evidence is not attributed', async () => {
     assert.equal((await auditOnly(f.cache)).proposed,0);
   } finally { await rm(f.home, {recursive:true,force:true}); }
 });
+
+test('a cancellation tail that also appears on a retry outside the audit range is withheld', async () => {
+  const f = await fixture();
+  try {
+    const retry = { ...f.cancel, id: 'retry', startedAt: end, endedAt: until, status: 'completed' };
+    await writeFile(f.source, lines([f.cancel, retry]));
+    const args = [...f.common, '--only', 'cancel'];
+    const result = await previewAudit(args);
+    assert.equal(result.checked, 1);
+    assert.equal(result.proposed, 0);
+    assert.equal(result.reasons.possibleReplay, 1);
+    // Changing the later row must allow a genuinely different final request.
+    const different = { ...retry, input: 120, requests: [{ input: 120, cached: 40, output: 10 }] };
+    await writeFile(f.source, lines([f.cancel, different]));
+    assert.equal((await previewAudit(args)).proposed, 1);
+  } finally { await rm(f.home, { recursive: true, force: true }); }
+});
