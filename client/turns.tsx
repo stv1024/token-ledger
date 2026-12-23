@@ -4,7 +4,7 @@ import { Text, View } from 'react-native';
 import type { TurnRow } from '../shared/ledger.ts';
 import { hitRate } from '../shared/pricing.ts';
 import { Button, line, numeric, type Themed } from './controls.tsx';
-import { amount, compact, costSource, dayLabel, hitLabel, knownTokens, parts } from './metrics.ts';
+import { amount, compact, costSource, dayLabel, hitLabel, knownTokens, parts, unavailableCost } from './metrics.ts';
 import { Distribution } from './summary.tsx';
 import { fmtDuration } from './ui.tsx';
 
@@ -17,12 +17,16 @@ function Details({ row, theme }: Themed & { row: TurnRow }) {
     row.status, row.durationMs != null && fmtDuration(row.durationMs), row.model ?? row.provider,
     row.modelCalls != null && `${row.modelCalls} observation${row.modelCalls === 1 ? '' : 's'}`,
   ].filter(Boolean).join(' · ');
+  const reviewed = row.source === 'reviewed_omp' ? 'Session log · verified turn usage'
+    : row.source === 'reviewed_cancel' ? 'Session log · recovered final request'
+    : row.source === 'reviewed_cache' ? 'Session log · verified cache writes' : null;
   const note = row.cursorUsageMissing ? 'Cursor ACP reported no usage.'
     : row.tokenScope !== 'turn' ? 'Snapshot excluded from turn totals.'
     : row.usageGap ? 'Connection interrupted. Some usage may be missing.'
     : row.incompleteUsage && knownTokens(row) == null ? 'No token counts available.' : null;
   return <View style={{ paddingHorizontal: 12, paddingTop: 8, gap: 8, paddingBottom: 15 }}>
     <Text style={{ fontSize: 12, color: c.foregroundMuted }}>{flags}</Text>
+    {reviewed && <Text style={{ fontSize: 12, color: c.foreground }}>{reviewed}</Text>}
     {note && <Text style={{ color: c.foreground, fontSize: 12 }}>{note}</Text>}
     {row.tokenScope !== 'turn' && row.sessionCostUsd != null &&
       <Text style={{ color: c.foreground, fontSize: 12 }}>Reported session cost · {amount(row.sessionCostUsd)}</Text>}
@@ -48,7 +52,9 @@ function Details({ row, theme }: Themed & { row: TurnRow }) {
     {residual != null && Math.abs(residual) >= .000001 && <Text style={{ fontSize: 12, color: c.foregroundMuted }}>
       Reported cost less component estimates · {residual < 0 ? '−' : '+'}{amount(Math.abs(residual))}
     </Text>}
-    {row.pricingWarning && <Text style={{ fontSize: 12, color: c.foreground }}>{row.pricingWarning}</Text>}
+    {row.pricingWarning ? <Text style={{ fontSize: 12, color: c.foreground }}>{row.pricingWarning}</Text>
+      : row.tokenScope === 'turn' && row.effectiveCostUsd == null && knownTokens(row) != null &&
+        <Text style={{ fontSize: 12, color: c.foregroundMuted }}>No reported cost or usable price for this usage.</Text>}
   </View>;
 }
 
@@ -66,7 +72,9 @@ export const Turn = memo(function Turn({ row, theme, scale, dense, focus }: Them
   const status = [row.status !== 'completed' && row.status, row.usageGap && 'gap'].filter(Boolean).join(' · ');
   const tokens = snapshot ? `${row.tokenScope === 'session' ? 'Session' : 'Unknown scope'} snapshot` :
     total == null ? 'Unknown' : compact(total, row.incompleteUsage) + ' tok';
-  const cost = snapshot ? 'Excluded' : amount(row.effectiveCostUsd, !!row.costSource && row.costSource !== 'reported');
+  const cost = snapshot ? 'Excluded' : row.effectiveCostUsd == null
+    ? unavailableCost(total != null, !!row.pricingWarning)
+    : amount(row.effectiveCostUsd, !!row.costSource && row.costSource !== 'reported');
   const bar = !!total && <Distribution theme={theme} counts={row} scale={scale} />;
   return <View style={{ backgroundColor: expanded ? c.surface1 : c.surface0, borderBottomWidth: 1, borderColor: c.border }}>
     <Button theme={theme} onPress={() => setExpanded(!expanded)} buttonRef={ref}

@@ -89,6 +89,8 @@ Open any agent and pick the **TokenLedger** panel. Server lifecycle hooks start 
 
 ## Settings
 
+For exact OpenRouter mappings, read-only native log checks and reversible history corrections, see the [usage audit guide](docs/usage-audit.md). The command runs from a source checkout on the daemon host.
+
 Open the gear on the overview, the **Open TokenLedger Settings** command, or **Settings → Plugins → token-ledger → TokenLedger** on the selected host:
 
 - **Timeline summaries** controls summaries for newly finished turns; existing rows remain intact.

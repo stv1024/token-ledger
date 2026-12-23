@@ -21,7 +21,8 @@ test('pricing preserves model identity, provider scopes, explicit aliases and un
     { model: 'claude-haiku-4-5[1m]', tiers: [{ input: 20, cacheRead: 0, cacheWrite: 0, output: 0 }] },
   ];
   await writeFile(join(dir, 'pricing.json'), JSON.stringify({ version: 1, currency: 'USD', prices }));
-  await writeFile(join(dir, 'openrouter-pricing.json'), JSON.stringify({ fetchedAt: new Date().toISOString(), prices: [] }));
+  await writeFile(join(dir, 'openrouter-pricing.json'), JSON.stringify({ fetchedAt: new Date().toISOString(),
+    prices: [{ id: 'openai/acme-unit', prompt: 2, completion: 3, cacheRead: 0 }] }));
   const originalNow = Date.now;
   try {
     // Module-load boundary: pricing captures PASEO_HOME; static import would target the real ledger.
@@ -70,6 +71,34 @@ test('pricing preserves model identity, provider scopes, explicit aliases and un
     assert.equal(fixed.effectiveCostUsd, 50);
     assert.equal(fixed.pricingWarning, null);
     assert.equal(summaryFromRows([fixed]).pricingWarningTurns, 0);
+    const { interpretation } = await import('./pricing.ts');
+    const originalRevision = interpretation();
+    const reference = { provider: 'codex', model: 'acme-unit', openRouterId: 'openai/acme-unit' };
+    const example = { ...usage, provider: 'codex', model: reference.model };
+    assert.equal(estimateUsageCost(example).effectiveCostUsd, null);
+    let clock = originalNow() + 31_000;
+    const update = async (referenceModels: typeof reference[]) => {
+      await writeFile(join(dir, 'pricing.json'), JSON.stringify({ version: 1, currency: 'USD', prices: repaired, referenceModels }));
+      clock += 31_000;
+      Date.now = () => clock;
+      await ensurePricing();
+    };
+    await update([reference, { ...reference, provider: 'claude', model: 'vendor-a/model-x' },
+      { ...reference, provider: 'claude', model: 'shared-alias' }]);
+    assert.notEqual(interpretation(), originalRevision);
+    assert.equal(estimateUsageCost(example).costSource, 'openrouter');
+    assert.equal(estimateUsageCost(example).effectiveCostUsd, 2);
+    assert.equal(estimateUsageCost({ ...example, provider: 'codex-other' }).effectiveCostUsd, null);
+    assert.equal(estimateUsageCost({ ...example, model: 'acme-unit-fast' }).effectiveCostUsd, null);
+    assert.equal(estimateUsageCost({ ...usage, model: 'vendor-a/model-x' }).costSource, 'override');
+    assert.ok(estimateUsageCost({ ...usage, model: 'shared-alias' }).pricingWarning);
+    assert.equal(enrichTurn({ ...record, ...example, costUsd: 0 }, 1).effectiveCostUsd, 0);
+    await update([reference, reference]);
+    assert.ok(estimateUsageCost(example).pricingWarning);
+    await update([{ ...reference, openRouterId: 'acme/missing' }]);
+    assert.ok(estimateUsageCost(example).pricingWarning);
+    await update([]);
+    assert.equal(estimateUsageCost(example).effectiveCostUsd, null);
   } finally {
     Date.now = originalNow;
     if (oldHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = oldHome;

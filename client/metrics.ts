@@ -51,6 +51,11 @@ export function costSource(row: Pick<TurnRow, 'effectiveCostUsd' | 'costSource'>
   return row.effectiveCostUsd != null && row.costSource ? labels[row.costSource] : null;
 }
 
+export function unavailableCost(hasCounts: boolean, warning: boolean) {
+  if (!hasCounts) return 'No usage';
+  return warning ? 'Check price' : 'Unpriced';
+}
+
 export function hitLabel(rate: HitRate | null): string {
   const useful = usefulHitRate(rate);
   if (!useful) return '?';
@@ -69,7 +74,9 @@ export function measure(s: Summary) {
   return {
     turns, tokens, partial, priced,
     tokenLabel: compact(tokens, partial),
-    costLabel: amount(s.effectiveCostUsd, s.estimatedTurns > 0),
+    costLabel: s.effectiveCostUsd == null && turns
+      ? unavailableCost(tokens !== null, s.pricingWarningTurns > 0)
+      : amount(s.effectiveCostUsd, s.estimatedTurns > 0),
     missingCost: turns - priced,
   };
 }

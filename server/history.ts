@@ -3,7 +3,7 @@ import { ledgerHistoryPage, ledgerHistorySummary, type HistoryPage, type History
   type HistorySummary, type HistorySummaryQuery } from '../shared/ledger.ts';
 import { matches, type Range, type Position } from './history-index.ts';
 import { historyIndex, indexedRecords, prepareTotals } from './store.ts';
-import { enrichTurn, interpretation } from './pricing.ts';
+import { enrichTurn } from './pricing.ts';
 import { coverage, readModel } from './read-model.ts';
 import { addSummary, EMPTY_SUMMARY, rounded } from './summary.ts';
 
@@ -12,7 +12,7 @@ function stale(): never { throw new Error('stale_cursor'); }
 /** Tokens carry only byte boundaries. Sign the query, generation and interpretation with them. */
 function snapshot(query: HistorySummaryQuery, cursor?: string) {
   const index = historyIndex();
-  const revision = index.totals.revision;
+  const revision = index.viewRevision;
   const range: Range = {
     since: query.since ? Date.parse(query.since) : undefined,
     until: query.until ? Date.parse(query.until) : undefined,
@@ -41,7 +41,7 @@ function snapshot(query: HistorySummaryQuery, cursor?: string) {
           before === undefined || !Number.isSafeInteger(before) || before < 0 || before >= end) ||
         encode(end, before) !== token) stale();
   }
-  const check = () => { if (revision !== interpretation()) stale(); };
+  const check = () => { if (revision !== index.viewRevision || !index.totals.isCurrent()) stale(); };
   check();
   return {
     end, before, range, check, generation, cursor: (pos: number) => encode(end, pos),
@@ -77,7 +77,7 @@ export async function historyPage(input: HistoryPageQuery): Promise<HistoryPage>
   snap.check();
   const rows = records.map((record, i) => ({
     rowKey: snap.generation + ':' + selected[i].offset,
-    row: enrichTurn(record, seq[i]),
+    row: enrichTurn(historyIndex().view(record, selected[i].offset), seq[i]),
   }));
   return { ...snap.result, rows, nextCursor };
 }

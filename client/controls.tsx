@@ -58,6 +58,7 @@ export function LiveStatus({ theme, live, frozen = false }: Themed & {
   const meta = live.data?.history;
   const failed = meta?.status === 'write_failed';
   return <>
+    {meta?.correctionError && <Notice theme={theme} warning message="Usage corrections could not be verified. Showing original records." />}
     {live.error ? <Notice theme={theme} warning message="Live usage unavailable." retry={() => void live.refetch()} />
       : live.loading && <Notice theme={theme} message={live.data ? 'Updating usage…' : 'Loading usage…'} />}
     {(failed || !!meta?.pendingRows) && <Notice theme={theme} warning={failed}
