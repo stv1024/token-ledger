@@ -77,3 +77,15 @@ test('all matching sessions sort together, with missing values last in either di
   assert.equal(groups[0].agents[0].title, 'Missing');
   assert.equal(dayLabel('invalid'), 'Undated');
 });
+
+test('sessions distinguish missing titles from unavailable metadata and accept full IDs', () => {
+  const rows = [
+    { ...agent('Untitled', 0, 0), agentId: '12345678-unique', title: '  ', status: 'idle' },
+    { ...agent('Missing', 0, 0), agentId: 'abcdef01-unknown', title: null },
+    { ...agent('Archived example', 0, 0), agentId: '87654321-history', archived: true, status: 'closed' },
+  ];
+  const groups = [{ workspaceId: null, workspaceName: null, agents: rows }];
+  assert.deepEqual(sessions(groups, '', 'cost', true).map(item => item.title),
+    ['12345678 \u00b7 Untitled', 'abcdef01 \u00b7 Unavailable', 'Archived example']);
+  assert.deepEqual(sessions(groups, '87654321-HISTORY', 'cost', true).map(item => item.title), ['Archived example']);
+});

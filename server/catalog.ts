@@ -1,6 +1,7 @@
 import type { PaseoAgent, PaseoApi, PaseoWorkspace, PaseoWorkspaceListResult, PaseoWorkspaceUpdate } from './paseo-types.ts';
 import { includingBackground } from '../shared/background.ts';
 import { subscribeCatalog, type CatalogSubscription } from '../shared/catalog-subscription.ts';
+import { subscribeAgents } from '../shared/agents.ts';
 import { notifyLedgerFeed } from './feed.ts';
 
 type Metadata = Pick<PaseoAgent, 'id' | 'workspaceId' | 'title' | 'provider' | 'model' | 'status' | 'updatedAt' | 'archivedAt'>;
@@ -12,9 +13,48 @@ export class Catalog {
   private subscription: CatalogSubscription | null = null;
   private disposed = false;
 
-  note(agent: PaseoAgent): void {
+  private history = new Map<string, Metadata>();
+  private historySubscription?: CatalogSubscription;
+
+  // Archive pagination runs independently of tracker startup and overview reads.
+  historicalAgent(paseo: PaseoApi, id: string): Metadata | undefined {
+    if (this.disposed) return;
+    if (!this.historySubscription) {
+      this.historySubscription = subscribeAgents<PaseoAgent>(paseo, {
+        onSnapshot: entries => {
+          this.history.clear();
+          for (const agent of entries) this.history.set(agent.id, this.metadata(agent));
+          notifyLedgerFeed();
+        },
+        onUpdate: update => {
+          if (update.kind === 'remove') {
+            if (this.history.delete(update.agentId)) notifyLedgerFeed();
+          } else {
+            const agent = update.agent;
+            this.history.set(agent.id, this.metadata(agent));
+            if (agent.archivedAt || !this.agents.has(agent.id)) notifyLedgerFeed();
+          }
+        },
+        onError: () => {
+          this.history.clear();
+          notifyLedgerFeed();
+        },
+      }, true);
+      void this.historySubscription.ready.catch(() => {});
+    }
+    this.historySubscription.ensure();
+    return this.history.get(id);
+  }
+
+  private metadata(agent: PaseoAgent): Metadata {
     const { id, workspaceId, title, provider, model, status, updatedAt, archivedAt } = agent;
-    this.agents.set(id, { id, workspaceId, title, provider, model, status, updatedAt, archivedAt });
+    return { id, workspaceId, title, provider, model, status, updatedAt, archivedAt };
+  }
+  note(agent: PaseoAgent): void {
+    if (agent.archivedAt) {
+      this.agents.delete(agent.id);
+      this.history.set(agent.id, this.metadata(agent));
+    } else this.agents.set(agent.id, this.metadata(agent));
   }
   remove(id: string): void { this.agents.delete(id); }
 
@@ -57,5 +97,9 @@ export class Catalog {
     return this.subscription.ready.catch(() => {});
   }
 
-  async dispose(): Promise<void> { this.disposed = true; await this.subscription?.release(); this.subscription = null; }
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    await Promise.all([this.subscription?.release(), this.historySubscription?.release()]);
+    this.history.clear();
+  }
 }

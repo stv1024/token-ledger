@@ -1,6 +1,6 @@
 import type { PluginTheme } from '@getpaseo/plugin';
 import { useAgent, type PluginAgentPanelProps } from '@getpaseo/plugin/client';
-import { ScrollView } from '@getpaseo/plugin/client/ui';
+import { copyText, ScrollView } from '@getpaseo/plugin/client/ui';
 import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import type { Ctx, InFlight, SyncResult } from '../shared/ledger.ts';
@@ -126,6 +126,12 @@ type SessionProps = Themed & {
 };
 
 export function SessionLedger({ theme, agentId, compact, title, subtitle, initialRange, onBack, openAgent }: SessionProps) {
+  const [copyLabel, setCopyLabel] = useState('Copy ID');
+  useEffect(() => {
+    if (copyLabel === 'Copy ID') return;
+    const timer = setTimeout(() => setCopyLabel('Copy ID'), 2000);
+    return () => clearTimeout(timer);
+  }, [copyLabel]);
   const [range, setRange] = useState(initialRange);
   const history = useLedgerHistory(agentId, { since: useRangeStart(range), limit: PAGE_SIZE });
   const { live, data, request, invalidated, hasUpdates, error } = history;
@@ -141,9 +147,11 @@ export function SessionLedger({ theme, agentId, compact, title, subtitle, initia
   return <View style={{ flex: 1 }} {...keyboard}>
     <ScrollView style={{ flex: 1, backgroundColor: c.surface0 }} onLayout={e => setWidth(e.nativeEvent.layout.width)}
       contentContainerStyle={{ width: '100%', maxWidth: 1100, alignSelf: 'center', padding: dense ? 12 : 24, gap: 16 }}>
-      {onBack && <View style={{ ...line, justifyContent: 'space-between' }}>
+      {onBack && <View style={{ ...line, flexWrap: 'wrap', justifyContent: 'space-between' }}>
         <Button theme={theme} label="All sessions" icon="ArrowLeft" buttonRef={back} onPress={onBack}
           style={{ borderColor: 'transparent', paddingHorizontal: 2 }} />
+        <Button theme={theme} label={copyLabel} icon="Copy" accessibilityLabel="Copy full agent ID"
+          onPress={() => copyText(agentId).then(() => setCopyLabel('Copied'), () => setCopyLabel('Copy failed'))} />
         {openAgent && <Button theme={theme} label="Open agent" icon="ArrowUpRight" onPress={openAgent} />}
       </View>}
       <View style={{ ...line, flexWrap: 'wrap', justifyContent: 'space-between' }}>

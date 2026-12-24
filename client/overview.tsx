@@ -14,8 +14,8 @@ import { fmtTime } from './ui.tsx';
 type Session = ReturnType<typeof sessions>[number];
 const columns = [96, 64, 122, 104];
 
-function SessionRow({ item, theme, wide, onOpen, restore }: Themed & {
-  item: Session; wide: boolean; onOpen(): void; restore: boolean;
+function SessionRow({ item, theme, wide, onOpen, onJump, restore }: Themed & {
+  item: Session; wide: boolean; onOpen(): void; onJump?(): void; restore: boolean;
 }) {
   const { row, workspace, title } = item;
   const c = theme.colors;
@@ -27,12 +27,12 @@ function SessionRow({ item, theme, wide, onOpen, restore }: Themed & {
   const cost = snapshot ? 'Excluded' : costLabel;
   const partial = !!(row.summary.partialCostTurns || missingCost) && row.summary.effectiveCostUsd != null;
   const time = row.lastActivityAt ? fmtTime(row.lastActivityAt) : 'Unknown';
-  const meta = [row.active && 'Active', workspace, row.model ?? row.provider, !wide && time].filter(Boolean).join(' · ');
+  const meta = [row.archived && 'Archived', row.active && 'Active', workspace, row.model ?? row.provider, !wide && time].filter(Boolean).join(' · ');
   const numbers = [time, snapshot ? '' : String(turns), tokens, cost];
-  return <View style={{ borderBottomColor: c.border, borderBottomWidth: 1 }}>
+  return <View style={{ flexDirection: 'row', alignItems: 'center', borderBottomColor: c.border, borderBottomWidth: 1 }}>
     <Button theme={theme} buttonRef={ref} onPress={onOpen}
       accessibilityLabel={`${title}, ${meta}, ${turns} turns, ${tokens} tokens, ${cost}${partial ? ' partial' : ''}`}
-      style={{ paddingVertical: 10, paddingHorizontal: wide ? 10 : 4, borderColor: 'transparent' }}>
+      style={{ flex: 1, minWidth: 0, paddingVertical: 10, paddingHorizontal: wide ? 10 : 4, borderColor: 'transparent' }}>
       <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
         <Text numberOfLines={wide ? 1 : 2} style={{ fontSize: 14, fontWeight: '500', color: c.foreground }}>{title}</Text>
         {!!meta && <Text numberOfLines={wide ? 1 : 2} style={{ fontSize: 12, color: c.foregroundMuted }}>{meta}</Text>}
@@ -46,6 +46,10 @@ function SessionRow({ item, theme, wide, onOpen, restore }: Themed & {
         </View>}
       <Icon name="ChevronRight" size={15} color={c.foregroundMuted} />
     </Button>
+    <View style={{ width: 36 }}>
+      {onJump && <Button theme={theme} icon="ArrowUpRight" accessibilityLabel={`Open agent ${title} in Paseo`}
+        onPress={onJump} style={{ borderColor: 'transparent' }} />}
+    </View>
   </View>;
 }
 
@@ -64,10 +68,14 @@ export function TokenLedgerOverview({ theme, layout, navigation, params, openSet
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('cost');
   const [descending, setDescending] = useState(true);
-  const [selected, setSelected] = useState<Session | null>(null);
+  const [selectedId, setSelected] = useState<string | null>(null);
   const [restore, setRestore] = useState<string | null>(null);
   const list = useMemo(() => sessions(data?.groups ?? [], search, sort, descending),
     [data?.groups, search, sort, descending]);
+  const selected = selectedId && (list.find(item => item.row.agentId === selectedId)
+    ?? sessions(data?.groups ?? [], '', sort, descending).find(item => item.row.agentId === selectedId));
+  const jump = (row: Session['row']) => navigation && row.status != null
+    ? () => navigation.openAgent({ agentId: row.agentId }) : undefined;
   const count = data?.groups.reduce((n, group) => n + group.agents.length, 0) ?? 0;
   const header = { fontWeight: '700', color: c.foreground } as const;
   return <>
@@ -115,11 +123,11 @@ export function TokenLedgerOverview({ theme, layout, navigation, params, openSet
                 {['Session', 'Last active', 'Turns', 'Known tokens', 'Known cost'].map((title, i) =>
                   <Text key={title} style={{ color: c.foregroundMuted, fontSize: 12,
                     ...(i ? { width: columns[i - 1], textAlign: 'right' } : { flex: 1 }) }}>{title}</Text>)}
-                <View style={{ width: 15 }} />
+                <View style={{ width: 51 }} />
               </View>}
               {list.map(item => <SessionRow key={item.row.agentId} {...{ theme, wide, item }}
-                restore={restore === item.row.agentId}
-                onOpen={() => { setRestore(null); setSelected(item); }} />)}
+                restore={restore === item.row.agentId} onJump={jump(item.row)}
+                onOpen={() => { setRestore(null); setSelected(item.row.agentId); }} />)}
               {list.some(({ row: { summary: s } }) => s.effectiveCostUsd != null && (s.partialCostTurns || measure(s).missingCost)) &&
                 <Text style={{ fontSize: 12, color: c.foregroundMuted, paddingTop: 10 }}>* Partial cost or unpriced turns</Text>}
             </View>}
@@ -127,8 +135,8 @@ export function TokenLedgerOverview({ theme, layout, navigation, params, openSet
       </>}
     </ScrollView>
     {selected && <SessionLedger theme={theme} compact={layout.compact} agentId={selected.row.agentId}
-      title={selected.title} subtitle={[selected.workspace, selected.row.provider, selected.row.model].filter(Boolean).join(' · ')}
+      title={selected.title} subtitle={[selected.row.archived && 'Archived', selected.workspace, selected.row.provider, selected.row.model].filter(Boolean).join(' · ')}
       initialRange={range} onBack={() => { setRestore(selected.row.agentId); setSelected(null); }}
-      openAgent={navigation && selected.row.status != null ? () => navigation.openAgent({ agentId: selected.row.agentId }) : undefined} />}
+      openAgent={jump(selected.row)} />}
   </>;
 }
