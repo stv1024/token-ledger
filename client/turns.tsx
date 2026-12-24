@@ -5,11 +5,12 @@ import type { TurnRow } from '../shared/ledger.ts';
 import { hitRate } from '../shared/pricing.ts';
 import { Button, line, numeric, type Themed } from './controls.tsx';
 import { amount, compact, costSource, dayLabel, hitLabel, knownTokens, parts } from './metrics.ts';
-import { Distribution } from './summary.tsx';
+import { Distribution, palette } from './summary.tsx';
 import { fmtDuration } from './ui.tsx';
 
 function Details({ row, theme }: Themed & { row: TurnRow }) {
   const c = theme.colors;
+  const colors = palette(theme);
   const source = costSource(row);
   const split = row.tokenScope === 'turn' ? row.costBreakdown : null;
   const residual = split?.otherUsd;
@@ -27,9 +28,12 @@ function Details({ row, theme }: Themed & { row: TurnRow }) {
     {row.tokenScope !== 'turn' && row.sessionCostUsd != null &&
       <Text style={{ color: c.foreground, fontSize: 12 }}>Reported session cost · {amount(row.sessionCostUsd)}</Text>}
     {!row.cursorUsageMissing && <View style={{ gap: 6, maxWidth: 470 }}>
-      {parts.map(([key, label, usd]) => <View key={key} style={line}>
-        <Text style={{ color: c.foregroundMuted, fontSize: 12, flex: 1 }}>{label}</Text>
-        <Text style={{ ...numeric, color: c.foreground, fontSize: 13, textAlign: 'right', flex: 1 }}>
+      {parts.map(([key, label, usd], i) => <View key={key} style={line}>
+        <View style={{ ...line, gap: 5, flex: 1, minWidth: 78 }}>
+          <View style={{ backgroundColor: colors[i], width: 7, height: 7, borderRadius: 1.5 }} />
+          <Text style={{ color: c.foregroundMuted, fontSize: 12 }}>{label}</Text>
+        </View>
+        <Text style={{ ...numeric, color: row[key] == null ? c.foregroundMuted : c.foreground, fontSize: 13, textAlign: 'right', flex: 1 }}>
           {row[key]?.toLocaleString('en-US') ?? 'Unknown'}
         </Text>
         {split && <Text style={{ ...numeric, color: c.foreground, fontSize: 12, textAlign: 'right', flex: 1 }}>

@@ -1,5 +1,5 @@
 import { Icon } from '@getpaseo/plugin/client/ui';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import type { HistoryCoverage, Summary } from '../shared/ledger.ts';
 import { summaryHitRate } from '../shared/pricing.ts';
@@ -8,7 +8,7 @@ import { Button, line, numeric, type Themed } from './controls.tsx';
 
 // Only chart marks use categorical colors. The labels and segment order
 // carry the same information without requiring color discrimination.
-function palette({ colors }: Themed['theme']) {
+export function palette({ colors }: Themed['theme']) {
   const hex = colors.surface0.match(/^#([\da-f]{2})/i);
   const red = hex ? parseInt(hex[1], 16) : Number(colors.surface0.match(/\d+/)?.[0]);
   return red < 128 ? ['#7eaaff', '#55bca2', '#ebb569', '#c2a1fa'] : ['#386fb8', '#217960', '#a86010', '#8553ae'];
@@ -18,13 +18,56 @@ export function Distribution({ theme, counts, scale = knownTokens(counts) }: The
   counts: Counts; scale?: number | null;
 }) {
   const colors = palette(theme);
-  if (!scale) return null;
-  return <View accessible={false} style={{ flexDirection: 'row', height: 9, borderRadius: 3, overflow: 'hidden' }}>
-    {parts.map(([key], i) => {
-      const count = counts[key];
-      return count ? <View key={key} style={{ width: `${100 * count / scale}%`, backgroundColor: colors[i],
-        borderLeftColor: theme.colors.surface0, borderLeftWidth: i && count / scale > .012 ? 1 : 0 }} /> : null;
-    })}
+  const total = knownTokens(counts);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [active, setActive] = useState<number | null>(null);
+  const [visible, setVisible] = useState(false);
+  function cancel() {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  }
+  useEffect(() => cancel, []);
+  function hide() {
+    cancel();
+    setActive(null);
+    setVisible(false);
+  }
+  function hover(index: number) {
+    setActive(index);
+    if (!visible && timer.current === null) {
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        setVisible(true);
+      }, 150);
+    }
+  }
+  if (!total || !scale) return null;
+  const part = active === null ? null : parts[active];
+  const value = part && counts[part[0]];
+  const percent = 100 * (value ?? 0) / total;
+  const share = percent < 0.1 ? '<0.1' : percent.toFixed(1);
+  const c = theme.colors;
+  return <View accessible={false} onPointerLeave={hide} onPointerCancel={hide}
+    style={{ height: 9, zIndex: visible ? 1 : 0 }}>
+    {visible && part && !!value && <View pointerEvents="none" style={{
+      position: 'absolute', bottom: 14, left: 0, maxWidth: '100%', paddingHorizontal: 8,
+      paddingVertical: 4, backgroundColor: c.surface2, borderColor: c.border, borderWidth: 1, borderRadius: 5,
+    }}>
+      <Text style={{ fontSize: 12, color: c.foreground }}>
+        {part[1]}: {value.toLocaleString('en-US')} tokens ({share}% of known tokens)
+      </Text>
+    </View>}
+    <View style={{ flexDirection: 'row', height: 9, borderRadius: 3, overflow: 'hidden' }}>
+      {parts.map(([key], i) => {
+        const count = counts[key];
+        if (!count) return null;
+        return <View key={key} onPointerEnter={event => {
+          if (event.nativeEvent.pointerType !== 'touch') hover(i);
+        }} style={{ width: `${100 * count / scale}%`, backgroundColor: colors[i],
+          borderLeftColor: c.surface0, borderLeftWidth: i && count / scale > .012 ? 1 : 0 }} />;
+      })}
+      <View style={{ flex: 1 }} onPointerEnter={hide} />
+    </View>
   </View>;
 }
 
