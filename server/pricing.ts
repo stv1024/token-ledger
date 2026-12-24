@@ -12,11 +12,16 @@ import { notifyLedgerFeed } from './feed.ts';
 
 type PriceTier = ModelPricing & { upToInputTokens?: number };
 type PriceEntry = { providers?: string[]; model: string; aliases?: string[]; tiers: PriceTier[] };
+const ReferenceModel = z.object({
+  provider: z.string().min(1), model: z.string().min(1),
+  openRouterId: z.string().regex(/^[^\s/]+\/[^\s/]+$/),
+}).strict();
 
 export const PriceFileSchema = z.object({
   version: z.literal(1),
   currency: z.literal("USD"),
   updatedAt: z.string().optional(),
+  referenceModels: z.array(ReferenceModel).optional(),
   prices: z.array(
     z.object({
       providers: z.array(z.string()).optional(),
@@ -64,6 +69,7 @@ const OpenRouterCacheSchema = z.object({
 });
 
 let overridePrices: PriceEntry[] = [];
+let referenceModels: z.infer<typeof ReferenceModel>[] = [];
 let openRouterPrices: OpenRouterPrice[] = [];
 let loadPromise: Promise<void> | null = null;
 let revision = 0;
@@ -80,16 +86,27 @@ export function interpretation() {
     fingerprint = createHash('sha256').update(JSON.stringify([
       'history-v1', providerBaseEntries(), overridePrices, openRouterPricing, builtinPricing,
       customPricesOverride, openRouterPricing ? openRouterPrices : [],
+      ...(openRouterPricing && referenceModels.length ? [referenceModels] : []),
     ])).digest('base64url');
     cachedRevision = current;
   }
   return fingerprint;
 }
 
+async function readOverrides() {
+  const config = PriceFileSchema.parse(JSON.parse(await readFile(PRICE_FILE, "utf8")));
+  const references = config.referenceModels ?? [];
+  if (JSON.stringify([config.prices, references]) !== JSON.stringify([overridePrices, referenceModels])) {
+    overridePrices = config.prices;
+    referenceModels = references;
+    bumpRevision();
+  }
+}
+
 async function loadOverrides(): Promise<void> {
   await mkdir(DATA_DIR, { recursive: true });
   try {
-    overridePrices = PriceFileSchema.parse(JSON.parse(await readFile(PRICE_FILE, "utf8"))).prices;
+    await readOverrides();
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) {
       console.error('token-ledger: invalid pricing.json; custom estimates unavailable', error);
@@ -101,7 +118,7 @@ async function loadOverrides(): Promise<void> {
       await writeFile(PRICE_FILE, `${JSON.stringify(empty, null, 2)}\n`, { encoding: 'utf8', flag: 'wx' });
     } catch (writeError) {
       if (!(writeError instanceof Error && 'code' in writeError && writeError.code === 'EEXIST')) throw writeError;
-      overridePrices = PriceFileSchema.parse(JSON.parse(await readFile(PRICE_FILE, 'utf8'))).prices;
+      await readOverrides();
     }
   }
 }
@@ -162,8 +179,7 @@ export async function ensurePricing(): Promise<void> {
   if (Date.now() >= nextOverrideCheck) {
     nextOverrideCheck = Date.now() + 30000;
     try {
-      const prices = PriceFileSchema.parse(JSON.parse(await readFile(PRICE_FILE, 'utf8'))).prices;
-      if (JSON.stringify(prices) !== JSON.stringify(overridePrices)) { overridePrices = prices; bumpRevision(); }
+      await readOverrides();
     } catch (error) { console.error('token-ledger: retaining last valid pricing overrides', error); }
   }
   refreshPrices();
@@ -233,6 +249,16 @@ function findPricing(provider: string | null, model: string): PriceMatch {
   if (legacyMatch) return { warning: `Review custom pricing for ${model}: add its full ID to model/aliases and check providers in pricing.json. The old name/provider folding is unsafe; reference-price fallback is blocked.` };
   const openrouter = getPreferences().openRouterPricing ? lookupOpenRouter(provider, model) : null;
   if (openrouter) return { pricing: openrouter, source: "openrouter" };
+  // Explicit exact pairs only. Never substitute a local price or strip an ID suffix.
+  if (getPreferences().openRouterPricing && referenceModels.length) {
+    const refs = referenceModels.filter(r => r.provider === provider && r.model === model);
+    if (refs.length > 1) return { warning: 'Multiple reference mappings match. Review referenceModels in pricing.json.' };
+    if (refs.length) {
+      const pricing = lookupOpenRouter(null, refs[0].openRouterId);
+      return pricing ? { pricing, source: 'openrouter' }
+        : { warning: 'Mapped reference price unavailable. Review referenceModels in pricing.json.' };
+    }
+  }
   const builtin = getPreferences().builtinPricing ? modelPricing(model) : null;
   return builtin ? { pricing: builtin, source: "builtin" } : null;
 }

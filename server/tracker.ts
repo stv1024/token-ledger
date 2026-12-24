@@ -451,7 +451,8 @@ async function readyForRead(paseo: PaseoApi) {
 function liveHistory(pendingRows: number, agentId?: string): NonNullable<SyncResult['history']> {
   const index = historyIndex();
   return { status: writeFailed ? 'write_failed' : 'ready', pendingRows,
-    coverage: coverage(index.end, agentId), pricingRevision: index.totals.revision };
+    coverage: coverage(index.end, agentId), pricingRevision: index.viewRevision,
+    ...(index.correctionError ? { correctionError: true } : {}) };
 }
 const loading = { status: 'loading' as const, pendingRows: 0, coverage: null, pricingRevision: null };
 
@@ -472,7 +473,7 @@ export async function handleSync(
     usageSnapshot: usageSnapshotFor(agentId), summary: model.groups.get(agentId)?.summary ?? { ...EMPTY_SUMMARY },
     records: input.knownRecordsRevision === recordsRevision ? [] : await liveRows(agentId, limit, model.staged.get(agentId)),
   };
-  if (history.pricingRevision !== interpretation()) return handleSync(input, context);
+  if (!historyIndex().totals.isCurrent() || history.pricingRevision !== historyIndex().viewRevision) return handleSync(input, context);
   return result;
 }
 

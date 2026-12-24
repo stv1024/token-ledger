@@ -1,6 +1,6 @@
 import type { PluginTheme } from '@getpaseo/plugin';
 import { Icon } from '@getpaseo/plugin/client/ui';
-import { useState, type Ref } from 'react';
+import { useEffect, useState, type Ref } from 'react';
 import { Pressable, Text, View, type PressableProps, type TextStyle, type ViewStyle } from 'react-native';
 import { RANGE_LABELS, RANGES, type Range } from './range.ts';
 import type { SyncResult } from '../shared/ledger.ts';
@@ -31,6 +31,44 @@ export function Button({ theme: { colors: c }, label, icon, style, children, but
   </Pressable>;
 }
 
+function HeaderAction({ theme: { colors: c }, icon, label, onPress }: Themed & {
+  icon: string; label: string; onPress(): void;
+}) {
+  const [hover, setHover] = useState(false);
+  const [focus, setFocus] = useState(false);
+  const [tip, setTip] = useState(false);
+  useEffect(() => {
+    if (!hover) return;
+    const timer = setTimeout(() => setTip(true), 300);
+    return () => clearTimeout(timer);
+  }, [hover]);
+  return <Pressable accessibilityRole="button" accessibilityLabel={label}
+    onPress={() => { setHover(false); setTip(false); onPress(); }}
+    onHoverIn={() => setHover(true)} onHoverOut={() => { setHover(false); setTip(false); }}
+    onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
+    style={({ pressed }) => ({
+      width: 36, height: 36, borderRadius: 7, alignItems: 'center', justifyContent: 'center',
+      backgroundColor: pressed ? c.surface2 : hover ? c.surface1 : 'transparent',
+      borderWidth: 1, borderColor: focus ? c.accent : 'transparent',
+    })}>
+    <Icon name={icon} size={16} color={c.foregroundMuted} />
+    {tip && <View pointerEvents="none" style={{ position: 'absolute', right: 0, top: 38,
+      backgroundColor: c.surface2, paddingHorizontal: 8, paddingVertical: 5,
+      borderRadius: 5, borderWidth: 1, borderColor: c.border }}>
+      <Text numberOfLines={1} style={{ color: c.foreground, fontSize: 12 }}>{label}</Text>
+    </View>}
+  </Pressable>;
+}
+
+export function HeaderActions({ theme, openOverview, openSettings }: Themed & {
+  openOverview?(): void; openSettings(): void;
+}) {
+  return <View style={{ ...line, gap: 2, flexShrink: 0, zIndex: 1 }}>
+    {openOverview && <HeaderAction theme={theme} icon="ChartNoAxesCombined" label="Usage overview" onPress={openOverview} />}
+    <HeaderAction theme={theme} icon="Settings" label="TokenLedger settings" onPress={openSettings} />
+  </View>;
+}
+
 export function Ranges({ theme, dense, range, onRange }: Themed & {
   dense: boolean; range: Range; onRange(value: Range): void;
 }) {
@@ -58,6 +96,7 @@ export function LiveStatus({ theme, live, frozen = false }: Themed & {
   const meta = live.data?.history;
   const failed = meta?.status === 'write_failed';
   return <>
+    {meta?.correctionError && <Notice theme={theme} warning message="Usage corrections could not be verified. Showing original records." />}
     {live.error ? <Notice theme={theme} warning message="Live usage unavailable." retry={() => void live.refetch()} />
       : live.loading && <Notice theme={theme} message={live.data ? 'Updating usage…' : 'Loading usage…'} />}
     {(failed || !!meta?.pendingRows) && <Notice theme={theme} warning={failed}

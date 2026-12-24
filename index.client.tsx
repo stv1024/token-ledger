@@ -14,6 +14,7 @@ const SETTINGS_SCREEN = 'preferences';
 
 export default function contribute(client: PluginClientContext) {
   const placement = createPanelPlacement();
+  const openSettings = () => client.openSettings(SETTINGS_SCREEN);
   client.addSettingsScreen({ id: SETTINGS_SCREEN, title: 'TokenLedger', icon: 'Coins', Component: TokenLedgerSettings });
   client.addTimelineRenderer({ kind: USAGE_TIMELINE_KIND, version: 1, schema: UsageTimelineSchema, Component: UsageTimelineRow });
   client.addAgentPanel({
@@ -21,12 +22,13 @@ export default function contribute(client: PluginClientContext) {
     title: "TokenLedger Session Ledger",
     icon: "Coins",
     locations: ["workspace", "explorer"],
-    Component: TokenLedgerPanel,
+    Component: props => <TokenLedgerPanel {...props} openSettings={openSettings}
+      openOverview={range => client.openScreen({ screenId: OVERVIEW_SCREEN, params: { range } })} />,
   });
   client.addScreen({
     id: OVERVIEW_SCREEN,
     title: "TokenLedger",
-    Component: (props) => <TokenLedgerOverview {...props} openSettings={() => client.openSettings(SETTINGS_SCREEN)} />,
+    Component: (props) => <TokenLedgerOverview {...props} openSettings={openSettings} />,
   });
   client.addSidebarFooterItem({ id: "ledger-today", title: "TokenLedger", Component: LedgerSidebarItem });
   client.addCommandCenterItem({

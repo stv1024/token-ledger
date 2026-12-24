@@ -3,6 +3,7 @@ import { TurnRecordSchema, type Summary, type TurnRecord } from '../shared/ledge
 import type { Location, Manifest } from './history-file.ts';
 import { enrichTurn, interpretation, pricingRevision } from './pricing.ts';
 import { Contributions, EMPTY_SUMMARY } from './summary.ts';
+import { project, type Correction } from './corrections.ts';
 
 export type Position = Location & { time: number; gap: boolean; key: string };
 export type Range = { since?: number; until?: number };
@@ -137,7 +138,23 @@ export class HistoryIndex {
   // Fixed-size raw tail for live reads. Older positions remain available on disk.
   private tail = new Map<number, TurnRecord>();
 
-  constructor(meta: Manifest, inode: bigint) { this.meta = meta; this.inode = inode; }
+  private corrections: ReadonlyMap<number, Correction>;
+  private correctionRevision: string;
+  correctionError = false;
+  constructor(meta: Manifest, inode: bigint, corrections = { changes: new Map<number, Correction>(), revision: '' }) {
+    this.meta = meta;
+    this.inode = inode;
+    this.corrections = corrections.changes;
+    this.correctionRevision = corrections.revision;
+  }
+
+  get viewRevision() { return this.totals.revision + this.correctionRevision; }
+
+  view(record: TurnRecord, offset: number) {
+    if (!this.corrections.size) return record;
+    const change = this.corrections.get(offset);
+    return change ? project(record, change) : record;
+  }
 
   candidates(id: string) {
     const hit = this.ids.get(id);
@@ -164,7 +181,7 @@ export class HistoryIndex {
     let agent = this.agents.get(record.agentId);
     if (!agent) this.agents.set(record.agentId, agent = new AgentIndex());
     agent.add(pos, record);
-    this.totals.add(record);
+    this.totals.add(this.view(record, offset));
     if (this.tail.size >= 512) this.tail.delete(this.tail.keys().next().value!);
     this.tail.set(offset, record);
   }

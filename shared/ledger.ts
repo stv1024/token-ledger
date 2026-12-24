@@ -190,6 +190,7 @@ export const ledgerHistorySummary = defineRpc({
 
 /** Live totals include pending turns. History pages and coverage exclude them. */
 const LiveHistorySchema = z.object({
+  correctionError: z.boolean().optional(),
   status: z.enum(['loading', 'ready', 'write_failed']),
   pendingRows: count,
   coverage: HistoryCoverageSchema.nullable(),

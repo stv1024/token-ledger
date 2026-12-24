@@ -2,7 +2,7 @@ import type { PluginScreenProps } from '@getpaseo/plugin/client';
 import { Icon, ScrollView, TextInput } from '@getpaseo/plugin/client/ui';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
-import { Button, line, LiveStatus, numeric, Ranges, type Themed } from './controls.tsx';
+import { Button, HeaderActions, line, LiveStatus, numeric, Ranges, type Themed } from './controls.tsx';
 import { useOverview } from './data.ts';
 import { useDenseLayout } from './layout.ts';
 import { measure, sessions, sortLabels, type SortKey } from './metrics.ts';
@@ -83,11 +83,11 @@ export function TokenLedgerOverview({ theme, layout, navigation, params, openSet
       onLayout={e => { if (e.nativeEvent.layout.width) setWidth(e.nativeEvent.layout.width); }}
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={{ width: '100%', maxWidth: 1100, alignSelf: 'center', padding: dense ? 12 : 24, gap: 18 }}>
-      <View style={{ ...line, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+      <View style={{ ...line, zIndex: 2, flexWrap: 'wrap', justifyContent: 'space-between' }}>
         <Text accessibilityRole="header" style={{ ...header, fontSize: dense ? 19 : 23 }}>Usage overview</Text>
         {wide && <View style={{ flex: 1 }} />}
         {wide && <Ranges {...{ theme, dense, range, onRange: setRange }} />}
-        <Button theme={theme} icon="Settings" accessibilityLabel="TokenLedger settings" onPress={openSettings} />
+        <HeaderActions theme={theme} openSettings={openSettings} />
         {!wide && <View style={{ width: '100%' }}><Ranges {...{ theme, dense, range, onRange: setRange }} /></View>}
       </View>
       <LiveStatus theme={theme} live={live} />

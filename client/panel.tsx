@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import type { Ctx, InFlight, SyncResult } from '../shared/ledger.ts';
 import { hitRate } from '../shared/pricing.ts';
-import { Button, line, LiveStatus, Notice, Ranges, type Themed } from './controls.tsx';
+import { Button, HeaderActions, line, LiveStatus, Notice, Ranges, type Themed } from './controls.tsx';
 import { useLedgerHistory } from './data.ts';
 import { useDenseLayout } from './layout.ts';
 import { amount, compact, dayLabel, hitLabel, knownTokens, PAGE_SIZE, parts, turnScale, type Counts } from './metrics.ts';
@@ -120,12 +120,15 @@ function LiveUsage({ data, theme, dense }: Themed & { data: SyncResult; dense: b
   </>;
 }
 
+type PanelActions = { openOverview(range: Range): void; openSettings(): void };
+
 type SessionProps = Themed & {
+  actions?: PanelActions;
   agentId: string; compact: boolean; title: string; subtitle?: string;
   initialRange: Range; onBack?(): void; openAgent?(): void;
 };
 
-export function SessionLedger({ theme, agentId, compact, title, subtitle, initialRange, onBack, openAgent }: SessionProps) {
+export function SessionLedger({ theme, agentId, compact, title, subtitle, initialRange, onBack, openAgent, actions }: SessionProps) {
   const [copyLabel, setCopyLabel] = useState('Copy ID');
   useEffect(() => {
     if (copyLabel === 'Copy ID') return;
@@ -135,8 +138,9 @@ export function SessionLedger({ theme, agentId, compact, title, subtitle, initia
   const [range, setRange] = useState(initialRange);
   const history = useLedgerHistory(agentId, { since: useRangeStart(range), limit: PAGE_SIZE });
   const { live, data, request, invalidated, hasUpdates, error } = history;
-  const { dense, setWidth } = useDenseLayout(compact);
+  const { dense, width, setWidth } = useDenseLayout(compact);
   const [focus, setFocus] = useState<number | null>(null);
+  function changeRange(next: Range) { setRange(next); setFocus(null); }
   const back = useRef<View>(null);
   useEffect(() => { back.current?.focus(); }, []);
   const c = theme.colors;
@@ -154,14 +158,19 @@ export function SessionLedger({ theme, agentId, compact, title, subtitle, initia
           onPress={() => copyText(agentId).then(() => setCopyLabel('Copied'), () => setCopyLabel('Copy failed'))} />
         {openAgent && <Button theme={theme} label="Open agent" icon="ArrowUpRight" onPress={openAgent} />}
       </View>}
-      <View style={{ ...line, flexWrap: 'wrap', justifyContent: 'space-between' }}>
-        <View style={{ minWidth: 155, flex: 1, gap: 4 }}>
+      <View style={{ ...line, zIndex: 2, flexWrap: 'wrap', justifyContent: 'space-between' }}>
+        <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <Text accessibilityRole="header" numberOfLines={2} style={{ color: c.foreground, fontSize: dense ? 19 : 23, fontWeight: '700' }}>
             {title}
           </Text>
           {!!subtitle && <Text numberOfLines={2} style={{ fontSize: 12, color: c.foregroundMuted }}>{subtitle}</Text>}
         </View>
-        <Ranges theme={theme} dense={dense} range={range} onRange={next => { setRange(next); setFocus(null); }} />
+        {width >= 720 && <Ranges theme={theme} dense={dense} range={range} onRange={changeRange} />}
+        {actions && <HeaderActions theme={theme} openOverview={() => actions.openOverview(range)}
+          openSettings={actions.openSettings} />}
+        {width < 720 && <View style={{ width: '100%' }}>
+          <Ranges theme={theme} dense={dense} range={range} onRange={changeRange} />
+        </View>}
       </View>
       <LiveStatus theme={theme} live={live} frozen />
       {live.data && <LiveUsage data={live.data} theme={theme} dense={dense} />}
@@ -203,9 +212,9 @@ export function SessionLedger({ theme, agentId, compact, title, subtitle, initia
   </View>;
 }
 
-export function TokenLedgerPanel({ theme, layout, params: { agentId } }: PluginAgentPanelProps) {
+export function TokenLedgerPanel({ theme, layout, params: { agentId }, openOverview, openSettings }: PluginAgentPanelProps & PanelActions) {
   const agent = useAgent(agentId);
   return <SessionLedger key={agentId} theme={theme} compact={layout.compact} agentId={agentId}
     title={agent?.title || agentId.slice(0, 8)} subtitle={[agent?.provider, agent?.model].filter(Boolean).join(' · ')}
-    initialRange="all" />;
+    initialRange="all" actions={{ openOverview, openSettings }} />;
 }

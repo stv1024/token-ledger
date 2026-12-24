@@ -1,3 +1,4 @@
+import { usageSemantics } from '../shared/semantics.ts';
 import type { AgentUsageRow, CostSource, HistoryPage, HistorySummary, OverviewResult, Summary, TurnRow } from '../shared/ledger.ts';
 import { usefulHitRate, type HitRate } from '../shared/pricing.ts';
 
@@ -6,6 +7,45 @@ export const parts = [
   ['cacheWrite', 'Cache write', 'cacheWriteUsd'], ['output', 'Output', 'outUsd'],
 ] as const;
 export type Counts = Pick<Summary, 'input' | 'cached' | 'cacheWrite' | 'output'>;
+
+type Evidence = Counts & Pick<TurnRow, 'requests' | 'usageGap' | 'provider' | 'harness' | 'pricingWarning'>;
+
+export function unknownReason(row: Evidence, [key, label]: typeof parts[number], cost = false) {
+  if (cost && row[key] != null) {
+    const detail = row.pricingWarning || (key === 'cacheWrite' || key === 'cached'
+      ? `The count is known. Check the model's ${label.toLowerCase()} rate.`
+      : 'The count is known, but no separate cost is available.');
+    return { title: 'TokenLedger pricing', detail };
+  }
+  const requests = row.requests ?? [];
+  const missing = requests.filter(r => r[key] == null).length;
+  const codex = usageSemantics(row.harness ?? row.provider)?.inputIncludesCached;
+  let title = 'Source unclear';
+  let detail = missing
+    ? `${missing} of ${requests.length} observations lack a ${label.toLowerCase()} count.`
+    : `No verified ${label.toLowerCase()} count in this record.`;
+  if (row.usageGap) {
+    title = 'Paseo connection interrupted';
+    detail += ' Some usage may have been missed.';
+  } else if (codex && key === 'cacheWrite' && missing && missing === requests.length &&
+      requests.every(r => r.input != null && r.cached != null && r.output != null)) {
+    // The record does not identify the host version or prove what the native log contains.
+    title = 'Likely Paseo limitation';
+    detail += ' Paseo 0.22.4 omits this field when forwarding Codex usage.';
+  } else if (codex && key === 'input' && row.cached == null && !missing && requests.some(r => r.cached == null)) {
+    title = 'TokenLedger calculation';
+    detail = 'Input cannot be separated without a cache read count.';
+  } else if (missing || !requests.length) {
+    detail += ' This record cannot distinguish the provider, harness or Paseo.';
+  } else {
+    title = 'Check TokenLedger aggregation';
+    detail = `Every saved observation has a ${label.toLowerCase()} count. The combined count is unavailable.`;
+  }
+  if (codex && key === 'cacheWrite' && row.input != null)
+    detail += ' Writes may already be included in Input.';
+  if (cost) detail += ' A separate cost requires this count.';
+  return { title, detail };
+}
 
 export function knownTokens(values: Counts): number | null {
   let total: number | null = null;
@@ -51,6 +91,11 @@ export function costSource(row: Pick<TurnRow, 'effectiveCostUsd' | 'costSource'>
   return row.effectiveCostUsd != null && row.costSource ? labels[row.costSource] : null;
 }
 
+export function unavailableCost(hasCounts: boolean, warning: boolean) {
+  if (!hasCounts) return 'No usage';
+  return warning ? 'Check price' : 'Unpriced';
+}
+
 export function hitLabel(rate: HitRate | null): string {
   const useful = usefulHitRate(rate);
   if (!useful) return '?';
@@ -69,7 +114,9 @@ export function measure(s: Summary) {
   return {
     turns, tokens, partial, priced,
     tokenLabel: compact(tokens, partial),
-    costLabel: amount(s.effectiveCostUsd, s.estimatedTurns > 0),
+    costLabel: s.effectiveCostUsd == null && turns
+      ? unavailableCost(tokens !== null, s.pricingWarningTurns > 0)
+      : amount(s.effectiveCostUsd, s.estimatedTurns > 0),
     missingCost: turns - priced,
   };
 }

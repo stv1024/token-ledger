@@ -35,6 +35,9 @@ test('excluded snapshots do not turn complete measurements into lower bounds or 
 });
 
 test('missing amounts have no source, zero is priced and small positive amounts remain positive', () => {
+  assert.equal(measure({ ...empty, turns: 1, unpricedTurns: 1 }).costLabel, 'No usage');
+  assert.equal(measure({ ...empty, turns: 1, unpricedTurns: 1, input: 0 }).costLabel, 'Unpriced');
+  assert.equal(measure({ ...empty, turns: 1, unpricedTurns: 1, output: 2, pricingWarningTurns: 1 }).costLabel, 'Check price');
   assert.equal(amount(0), '$0.00');
   assert.equal(amount(.000001), '$0.000001');
   assert.equal(amount(null, true), 'Unknown');

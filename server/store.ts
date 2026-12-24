@@ -1,4 +1,6 @@
 import { open, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { loadCorrections } from './corrections.ts';
 import { TurnRecordSchema, type TurnRecord } from '../shared/ledger.ts';
 import { HistoryIndex, Totals, writeKey, type Position } from './history-index.ts';
 import { dataFilePath, openGeneration, readPositions, scan } from './history-file.ts';
@@ -19,10 +21,28 @@ export function lastRecordForAgent(id: string) { return current?.agents.get(id)?
 export function loadStore(requireExisting = false): Promise<void> {
   loading ??= openGeneration(async (path, meta) => {
     const file = await stat(path, { bigint: true });
-    const index = new HistoryIndex(meta, file.ino);
-    index.end = Number(file.size);
-    index.needsLF = await scan(path, 0, index.end, (row, offset, length) => index.add(row, offset, length));
-    return index;
+    const build = async (overlay?: Awaited<ReturnType<typeof loadCorrections>>) => {
+      const index = new HistoryIndex(meta, file.ino, overlay);
+      index.end = Number(file.size);
+      let seen = 0;
+      index.needsLF = await scan(path, 0, index.end, (row, offset, length) => {
+        index.add(row, offset, length);
+        if (overlay && row && overlay.changes.has(offset)) seen++;
+      });
+      if (overlay && seen !== overlay.changes.size) throw new Error('Missing correction target');
+      return index;
+    };
+    // Reject the entire overlay on conflict. Raw history and tracking remain available.
+    try {
+      const overlay = await loadCorrections(join(dirname(path), 'corrections'), meta.generation);
+      if (overlay.changes.size) return await build(overlay);
+    } catch {
+      console.error('token-ledger: cannot verify usage corrections, using original history');
+      const raw = await build();
+      raw.correctionError = true;
+      return raw;
+    }
+    return build();
   }, requireExisting).then(index => { current = index; }).catch(error => { loading = undefined; throw error; });
   return loading;
 }
@@ -37,7 +57,7 @@ export async function prepareTotals(): Promise<void> {
       let from = 0;
       while (from < index.end) {
         const end = index.end;
-        await scan(dataFilePath(), from, end, record => { if (record) next.add(record); });
+        await scan(dataFilePath(), from, end, (record, offset) => { if (record) next.add(index.view(record, offset)); });
         from = end;
         if (!next.isCurrent()) return;
       }

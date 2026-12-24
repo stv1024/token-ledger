@@ -61,7 +61,7 @@ export function readModel(pending: Iterable<TurnRecord> = [], agentId?: string, 
       lastEndedAt: rows.at(-1)?.endedAt ?? agent?.last.endedAt ?? null });
   }
   const committed = agentId === undefined ? end : index.agents.get(agentId)?.positions.length ?? 0;
-  const revision = [index.meta.generation, index.totals.revision, committed, ...keys].join(':');
+  const revision = [index.meta.generation, index.viewRevision, committed, ...keys].join(':');
   return { revision, groups, pendingRows: keys.size, staged };
 }
 
@@ -73,7 +73,7 @@ export async function liveRows(agentId: string, limit: number, staged: TurnRow[]
   if (rows.length < limit) {
     const head = positions.slice(rows.length - limit).reverse();
     const records = await indexedRecords(head, true);
-    rows.push(...records.map((record, i) => enrichTurn(record, length - i)));
+    rows.push(...records.map((record, i) => enrichTurn(historyIndex().view(record, head[i].offset), length - i)));
   }
   return rows;
 }
