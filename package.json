@@ -1,7 +1,7 @@
 {
   "name": "paseo-token-ledger",
-  "version": "0.11.2",
-  "description": "Paseo plugin: per-turn token usage, cache counts, and cost tracking with a persistent local ledger.",
+  "version": "0.12.0",
+  "description": "Find expensive Paseo sessions, inspect tokens and cache use by turn, and search local history by Agent name or ID.",
   "type": "module",
   "license": "MIT",
   "author": "stv1024",
@@ -34,6 +34,7 @@
     "images/icon.png",
     "images/screenshot-overview.png",
     "images/screenshot-panel.png",
+    "images/screenshot-mobile.png",
     "images/screenshot-pill.jpg",
     "!**/*.test.ts",
     "!shared/subscription-test-helpers.ts"

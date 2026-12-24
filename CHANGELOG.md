@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.12.0
+
+- Search and sort sessions across workspaces, resolve archived Agent titles, copy IDs and inspect turn-level usage bars.
+- Preserve longer local histories with stable pagination, coverage diagnostics and optional offline corrections. Back up the whole data directory before upgrading. See the [release notes](docs/releases/v0.12.0.md) and [rollback guide](docs/preview-0.12/README.md#upgrade-and-rollback).
+
 ## v0.11.2
 
 - Explain missing Cursor ACP usage in the timeline and ledger. Unverified observations remain outside token totals and cost estimates.

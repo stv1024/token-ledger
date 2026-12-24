@@ -6,15 +6,16 @@ and remain the releases for Paseo 0.15 hosts. v0.8.5 allows `>=0.11.0` and
 remains the release for Paseo 0.11-0.14 hosts. v0.6.3 allows `>=0.9.1` and remains
 the release for Paseo 0.9.1-0.10.x hosts.
 
-## TokenLedger 0.12 candidate checks (2026-12-22)
+## TokenLedger 0.12 checks (2026-12-22 to 2026-12-24)
 
-The candidate is unreleased. See the [usage and rollback guide](preview-0.12/README.md). Checks used Windows, Node 24.16.0 and synthetic data in isolated homes.
+Version 0.12.0 includes the following changes. See the [usage and rollback guide](preview-0.12/README.md). Checks used Windows, Node 24.16.0 and synthetic data in isolated homes.
 
 | Paseo SDK (plugin, client and protocol) | Typecheck | Tests including history study | Host exercise in this run |
 | --- | --- | --- | --- |
-| 0.16.0 | Passed | 153 passed | None |
-| 0.16.1 (pin) | Passed | 153 passed | None |
-| 0.22.1 | Passed | 153 passed | Isolated 0.22.1 daemon and bundled web client |
+| 0.16.0 | Passed | 159 passed | None |
+| 0.16.1 (pin) | Passed | 159 passed | None |
+| 0.22.1 (earlier build) | Passed | 153 passed | Isolated 0.22.1 daemon and bundled web client |
+| 0.22.4 | Passed | 159 passed | Isolated daemon and bundled Web client, synthetic ledger and archived sessions |
 
 - Run the [verification commands](history-study/implementation.md#performance-and-verification) in separate checkouts with each SDK triplet. The 100,000-row production fixture passed migration, restart, paging during appends and repricing with the pinned SDK.
 - Load the source without installed dependencies. In a seven-day view, page through 247 equal 10,000-token turns in 25 requests. The bars stayed full width. In a second session, a 40,000-token turn outside the first two pages kept 10,000-token bars at one quarter. Today and All time changed the peak to 10,000 and 200,000. Also checked light and dark layouts, 320 and 334 CSS pixels, and the first 20 of 1,000 records.
