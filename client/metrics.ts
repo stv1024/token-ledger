@@ -101,8 +101,10 @@ export function sessions(groups: OverviewResult['groups'], search: string, sort:
   return groups.flatMap(group => {
     const workspace = group.workspaceName ?? group.workspaceId?.slice(0, 8);
     return group.agents.flatMap(row => {
-      const title = row.title || row.agentId.slice(0, 8);
-      if (needle && ![title, workspace, row.model, row.provider].some(v => v?.toLowerCase().includes(needle))) return [];
+      const name = row.title?.trim();
+      const reason = row.status == null ? 'Unavailable' : 'Untitled';
+      const title = name || row.agentId.slice(0, 8) + ' \u00b7 ' + reason;
+      if (needle && ![title, row.agentId, workspace, row.model, row.provider].some(v => v?.toLowerCase().includes(needle))) return [];
       return [{ row, title, workspace, value: value(row) }];
     });
   }).sort((a, b) => {

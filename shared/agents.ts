@@ -35,13 +35,13 @@ export function subscribeAgents<A extends { id: string }>(paseo: AgentCatalogApi
   onSnapshot(agents: A[], restored: boolean): void;
   onUpdate(update: AgentUpdate<A>): void;
   onError(error: unknown): void;
-}): CatalogSubscription {
+}, includeArchived = false): CatalogSubscription {
   // Pages must use the same filter as the subscription that opened them.
   let filter: {} = {};
   return subscribeCatalog({
     open: () => includingBackground(async (option) => {
-      const page = await paseo.agents.list({ subscribe: {}, filter: option, page: { limit: 200 } });
-      filter = option;
+      filter = includeArchived ? { ...option, includeArchived } : option;
+      const page = await paseo.agents.list({ subscribe: {}, filter, page: { limit: 200 } });
       return page;
     }),
     next: (cursor) => paseo.agents.list({ filter, page: { limit: 200, cursor } }),

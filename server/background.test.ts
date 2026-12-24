@@ -70,7 +70,8 @@ test('a catalog remove for an agent that still exists keeps its turn open; a con
     assert.deepEqual(records(), [['gone', 'canceled'], ['bg', 'completed']]);
     await tracker.handleOverview({}, { paseo });
     assert.ok(listFilters.length >= 2);
-    for (const filter of listFilters) assert.deepEqual(filter, { includeBackground: true });
+    assert.deepEqual(listFilters.at(-1), { includeBackground: true, includeArchived: true });
+    for (const filter of listFilters.slice(0, -1)) assert.deepEqual(filter, { includeBackground: true });
   } finally {
     await tracker.stopTracker();
     if (previousHome === undefined) delete process.env.PASEO_HOME; else process.env.PASEO_HOME = previousHome;

@@ -493,7 +493,7 @@ export async function handleOverview(input: { since?: string }, context: { paseo
   const totals: Summary = { ...EMPTY_SUMMARY };
   for (const agentId of agentIds) {
     const stored = byAgent.get(agentId);
-    const snapshot = snapshots.get(agentId) ?? null;
+    const snapshot = snapshots.get(agentId) ?? catalog.historicalAgent(context.paseo, agentId);
     const state = peekState(agentId);
     const open = state?.open ?? null;
     const summary = stored?.summary ?? { ...EMPTY_SUMMARY };
@@ -503,6 +503,7 @@ export async function handleOverview(input: { since?: string }, context: { paseo
     const row: AgentUsageRow = {
       agentId,
       title: snapshot?.title ?? null,
+      archived: !!snapshot?.archivedAt,
       provider: snapshot?.provider ?? state?.provider ?? null,
       model: snapshot?.model ?? state?.model ?? null,
       status: snapshot?.status ?? null,

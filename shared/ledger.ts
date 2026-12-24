@@ -246,8 +246,9 @@ export const ledgerSyncFeed = defineSubscription({
 
 export const AgentUsageRowSchema = z.object({
   agentId: z.string(),
-  /** Agent metadata as last reported by the daemon; null when the agent is gone. */
+  /** Missing metadata does not prove deletion. */
   title: z.string().nullable(),
+  archived: z.boolean().optional(),
   provider: z.string().nullable(),
   model: z.string().nullable(),
   status: z.string().nullable(),
