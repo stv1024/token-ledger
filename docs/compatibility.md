@@ -6,6 +6,24 @@ and remain the releases for Paseo 0.15 hosts. v0.8.5 allows `>=0.11.0` and
 remains the release for Paseo 0.11-0.14 hosts. v0.6.3 allows `>=0.9.1` and remains
 the release for Paseo 0.9.1-0.10.x hosts.
 
+## Paseo 0.23.0 connection lifetime (2026-12-29)
+
+Paseo releases the caller client after each RPC or subscription. The plugin
+client owns the provider mapping, live and archived catalogs, timeline watches
+and post-append summaries. Older hosts share one API across handlers and hooks.
+
+The host's default `daemon.manage` requirement still applies. On 0.23,
+TokenLedger also checks `workspace.read` and uses the caller API to verify
+agent access. A scope that excludes a contributing agent cannot read a
+daemon-wide total. Each changed overview push checks visibility again, which
+can require multiple catalog pages on large hosts.
+
+Type checking and 162 tests (including the history study) passed with the
+0.16.1 and 0.23.0 SDKs. An isolated 0.23.0 daemon with synthetic sessions
+exercised provider refresh after 30 seconds, live and archived renames,
+workspace changes, scope revocation, plugin reconnection and reload. These
+checks used no provider turns or billing data.
+
 ## TokenLedger 0.12 checks (2026-12-22 to 2026-12-24)
 
 Version 0.12.0 includes the following changes. See the [usage and rollback guide](preview-0.12/README.md). Checks used Windows, Node 24.16.0 and synthetic data in isolated homes.

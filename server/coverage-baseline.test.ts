@@ -170,9 +170,11 @@ test('overview filters v1 history by inclusive local midnight even for reused tu
   await writeFile(join(dir, 'ledger.jsonl'), records.map(row => JSON.stringify(row)).join('\n') + '\n');
   const list = async () => ownedSnapshot({ entries: [], pageInfo: { nextCursor: null } }, () => {}).page;
   const paseo = { agents: { list }, workspaces: { list } } as unknown as PaseoApi;
-  const { handleOverview, stopTracker } = await import('./tracker.ts');
+  const { ensureTracker, handleOverview, stopTracker } = await import('./tracker.ts');
   const overview = async (since?: string) => ledgerOverview.output.parse(await handleOverview({ since }, { paseo }));
   try {
+    // A cold read may legitimately return the loading view after 150 ms.
+    await ensureTracker(paseo);
     const all = await overview();
     assert.equal(all.totals.turns, 4);
     assert.equal(all.totals.effectiveCostUsd, 15);

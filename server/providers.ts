@@ -8,16 +8,16 @@ let pending: Promise<void> | null = null;
 
 /**
  * Reads `extends` from custom provider entries; only provider names and base names are kept.
- * Only the first read blocks. Later reads refresh in the background, so a busy
- * daemon cannot delay RPCs.
+ * Only the first read blocks. The owner must outlive individual RPCs because
+ * later reads refresh in the background.
  */
-export function refreshProviderBases(paseo: PaseoApi): Promise<void> {
+export function refreshProviderBases(owner: PaseoApi): Promise<void> {
   const loaded = loadedAt > 0;
   if (pending) return loaded ? Promise.resolve() : pending;
   if (Date.now() - loadedAt < MAX_AGE_MS) return Promise.resolve();
   pending = (async () => {
     try {
-      const { config } = await paseo.config.get();
+      const { config } = await owner.config.get();
       const bases: Record<string, string> = {};
       for (const [name, entry] of Object.entries(config.providers ?? {})) {
         const base = (entry as { extends?: unknown }).extends;

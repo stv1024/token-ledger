@@ -44,6 +44,11 @@ let startPromise: Promise<void> | null = null;
 let agentCatalog: CatalogSubscription | null = null;
 let stopped = false;
 let trackerApi: PaseoApi | null = null;
+// The tracker owns its subscriptions, never the host's API. Before 0.23 the
+// shared client was available only inside the first hook or handler.
+export function bindTracker(api: PaseoApi): PaseoApi {
+  return trackerApi ??= api;
+}
 let stopPromise: Promise<void> | null = null;
 const pendingRecords = new Map<string, TurnRecord>();
 const recovered = new Set<string>();
@@ -239,9 +244,9 @@ export async function prepareAgent(paseo: PaseoApi, agentId: string): Promise<vo
   watchAgent(handle.current() ?? { id: agentId });
   await subscriptions?.watch(agentId, true);
 }
-export function ensureTracker(paseo: PaseoApi): Promise<void> {
+export function ensureTracker(api: PaseoApi): Promise<void> {
   if (stopped) return Promise.resolve();
-  trackerApi = paseo;
+  const paseo = bindTracker(api);
   agentCatalog?.ensure();
   startPromise ??= (async () => {
     await ensurePricing();
@@ -480,7 +485,8 @@ export async function handleSync(
 export async function handleOverview(input: { since?: string }, context: { paseo: PaseoApi }): Promise<OverviewResult> {
   const since = input.since ? Date.parse(input.since) : undefined;
   if (!await readyForRead(context.paseo)) return { history: loading, groups: [], totals: { ...EMPTY_SUMMARY } };
-  await catalog.ensureWorkspaces(context.paseo);
+  const owner = bindTracker(context.paseo);
+  await catalog.ensureWorkspaces(owner);
   if (historyIndex().totals.revision !== interpretation()) return handleOverview(input, context);
   const model = readModel(pendingRecords.values(), undefined, { since });
   const byAgent = model.groups;
@@ -493,7 +499,7 @@ export async function handleOverview(input: { since?: string }, context: { paseo
   const totals: Summary = { ...EMPTY_SUMMARY };
   for (const agentId of agentIds) {
     const stored = byAgent.get(agentId);
-    const snapshot = snapshots.get(agentId) ?? catalog.historicalAgent(context.paseo, agentId);
+    const snapshot = snapshots.get(agentId) ?? catalog.historicalAgent(owner, agentId);
     const state = peekState(agentId);
     const open = state?.open ?? null;
     const summary = stored?.summary ?? { ...EMPTY_SUMMARY };

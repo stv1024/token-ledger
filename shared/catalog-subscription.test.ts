@@ -8,6 +8,20 @@ type Page = { entries: { id: string; title?: string }[]; pageInfo: { nextCursor:
 const page = (ids: string[], cursor: string | null = null): Page => ({ entries: ids.map((id) => ({ id })), pageInfo: { nextCursor: cursor } });
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
+test('owned snapshots settle closed after teardown even when release fails', async () => {
+  const events: string[] = [];
+  const { subscription } = ownedSnapshot(page([]), () => {
+    events.push('released');
+    throw new Error('teardown failed');
+  }).page;
+  void subscription.closed.then(() => events.push('closed'));
+  await tick();
+  assert.deepEqual(events, []);
+  await assert.rejects(subscription.release(), /teardown failed/);
+  await subscription.closed;
+  assert.deepEqual(events, ['released', 'closed']);
+});
+
 test('live changes win over pagination; only the newest restored snapshot is committed', async () => {
   const owned = ownedSnapshot(page(['a'], 'next'));
   const pending: Array<(value: Page) => void> = [];

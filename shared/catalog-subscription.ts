@@ -93,6 +93,8 @@ export function subscribeCatalog<T, P extends Page, U>(options: {
       if (stopped || ownGeneration !== generation) { releaseHandle(page.subscription); return; }
       opening = false;
       subscription = page.subscription;
+      // SDK 0.23 also settles closed on normal host shutdown, before plugin
+      // cleanup. Only observer errors indicate failed establishment/restore.
       subscription.subscribe({
         snapshot: (page) => {
           if (stopped || generation !== ownGeneration) return;

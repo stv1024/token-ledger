@@ -13,8 +13,9 @@ export interface AgentCatalogApi<A> {
 }
 
 /** A list page is not the complete catalog. Subscribe only on the first page. */
-export function listAgents<A extends { id: string }>(paseo: AgentCatalogApi<A>): Promise<A[]> {
-  return includingBackground(async (filter) => {
+export function listAgents<A extends { id: string }>(paseo: AgentCatalogApi<A>, includeArchived = false): Promise<A[]> {
+  return includingBackground(async (option) => {
+    const filter = includeArchived ? { ...option, includeArchived } : option;
     const agents = new Map<string, A>();
     let cursor: string | undefined;
     const seen = new Set<string>();

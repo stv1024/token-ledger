@@ -4,6 +4,14 @@ import { notifyLedgerFeed, runFeed } from './feed.ts';
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+test('aborting a quiet feed wakes it without waiting for its safety timer', async () => {
+  const controller = new AbortController();
+  const done = runFeed({ signal: controller.signal, push: async () => {} }, async () => 1);
+  await new Promise(resolve => setImmediate(resolve));
+  controller.abort();
+  assert.equal(await Promise.race([done.then(() => true), wait(200).then(() => false)]), true);
+});
+
 test('runFeed pushes the first event, coalesced changes, and nothing after abort', async () => {
   const events: number[] = [];
   const controller = new AbortController();

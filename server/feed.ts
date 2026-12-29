@@ -42,6 +42,7 @@ export async function runFeed<Event>(
   let last: string | null = null;
   const wakeNow = () => { const resolve = wake; wake = null; if (resolve) resolve(); };
   const waitForWake = () => new Promise<void>((resolve) => {
+    if (context.signal.aborted) { resolve(); return; }
     wake = resolve;
     safety = setTimeout(() => { safety = null; wakeNow(); }, safetyMs);
   }).then(() => { if (safety) { clearTimeout(safety); safety = null; } });
@@ -49,12 +50,14 @@ export async function runFeed<Event>(
     changed = true;
     debounce ??= setTimeout(() => { debounce = null; wakeNow(); }, debounceMs);
   });
+  context.signal.addEventListener('abort', wakeNow);
   try {
     while (!context.signal.aborted) {
       let event: Event;
       try {
         event = await compute();
       } catch (error) {
+        if (context.signal.aborted) return;
         // A failed read must not end the subscription; the client cannot resubscribe on its own.
         console.error('token-ledger: subscription read failed; retrying', error);
         await waitForWake();
@@ -70,6 +73,7 @@ export async function runFeed<Event>(
       await waitForWake();
     }
   } finally {
+    context.signal.removeEventListener('abort', wakeNow);
     off();
     if (debounce) clearTimeout(debounce);
     if (safety) clearTimeout(safety);
