@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.12.1
+
+- Keep tracking turns, refreshing provider settings and updating renamed sessions after the original request ends on Paseo 0.23.
+- Recheck access before sending live updates. Global views require access to all relevant Agents and workspaces. On Paseo 0.23, check both `daemon.manage` and `workspace.read` if access is denied.
+- This patch preserves the 0.12.0 ledger format. If upgrading from an earlier series, [back up your data first](https://github.com/stv1024/token-ledger/blob/v0.12.1/docs/preview-0.12/README.md#upgrade-and-rollback).
+
 ## v0.12.0
 
 - Search and sort sessions across workspaces, resolve archived Agent titles, copy IDs and inspect turn-level usage bars.
